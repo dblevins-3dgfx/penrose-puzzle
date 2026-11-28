@@ -1,7 +1,7 @@
 // Pointer interaction hooks for the jigsaw board and piece tray (spec 9):
 // piece dragging, background panning, two-finger pinch-to-zoom/pan, tray
 // drag-out and tap-to-pop, and dropping single loose pieces back into the tray.
-import { useCallback, useRef, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import type { BoardSize, Point } from '../rules';
 import { panCamera, screenToWorld, zoomCameraAt, type Camera } from '../camera';
 import { isTrayTap, nextTrayPhase, TAP_MAX_MOVE, type TrayGesturePhase } from '../gestures';
@@ -30,16 +30,19 @@ import {
   type BoardGesture
 } from './pointerUtils';
 
+const rectToBoard = (rect: DOMRect, clientX: number, clientY: number, layoutScale: number, camera: Camera): Point =>
+  screenToWorld({ x: clientX - rect.left, y: clientY - rect.top }, layoutScale, camera);
+
 const clientToBoard = (
   canvas: HTMLCanvasElement,
   clientX: number,
   clientY: number,
   layoutScale: number,
   camera: Camera
-): Point => {
-  const rect = canvas.getBoundingClientRect();
-  return screenToWorld({ x: clientX - rect.left, y: clientY - rect.top }, layoutScale, camera);
-};
+): Point => rectToBoard(canvas.getBoundingClientRect(), clientX, clientY, layoutScale, camera);
+
+const pointInRect = (rect: DOMRect | null, x: number, y: number): boolean =>
+  rect !== null && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 
 // Handles dragging pieces out of the tray onto the board and tapping tray
 // pieces to pop them into the visible center of the current camera view.
@@ -60,6 +63,23 @@ export const useTrayInteraction = (
         startY = startEvent.clientY;
       const isTouch = startEvent.pointerType === 'touch';
       let phase: TrayGesturePhase = 'pending';
+      let canvasRect: DOMRect | null = null;
+      let pendingPt: Point | null = null;
+      let moveRaf: number | null = null;
+
+      const applyPendingMove = () => {
+        if (moveRaf !== null) {
+          window.cancelAnimationFrame(moveRaf);
+          moveRaf = null;
+        }
+        const pt = pendingPt;
+        if (!pt) return;
+        pendingPt = null;
+        updatePieces(ps => {
+          const piece = ps.find(q => q.id === id);
+          return piece ? moveGroup(ps, id, pt.x - piece.x, pt.y - piece.y, layout.board) : ps;
+        });
+      };
 
       const onMove = (e: globalThis.PointerEvent) => {
         const canvas = canvasRef.current;
@@ -67,22 +87,22 @@ export const useTrayInteraction = (
         const prevPhase = phase;
         phase = nextTrayPhase(phase, isTouch, isPortrait, e.clientX - startX, e.clientY - startY);
         if (phase !== 'lifted') return;
-        const pt = clientToBoard(canvas, e.clientX, e.clientY, layout.scale, camera);
+        if (!canvasRect) canvasRect = canvas.getBoundingClientRect();
+        const pt = rectToBoard(canvasRect, e.clientX, e.clientY, layout.scale, camera);
         if (prevPhase === 'pending') {
           onSelect(id);
           updatePieces(ps => takeFromTray(ps, id, pt, layout.board));
           return;
         }
-        updatePieces(ps => {
-          const piece = ps.find(q => q.id === id);
-          return piece ? moveGroup(ps, id, pt.x - piece.x, pt.y - piece.y, layout.board) : ps;
-        });
+        pendingPt = pt;
+        if (moveRaf === null) moveRaf = window.requestAnimationFrame(applyPendingMove);
       };
 
       const finish = (e: globalThis.PointerEvent, cancelled: boolean) => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onCancel);
+        applyPendingMove();
         if (phase === 'lifted') {
           if (!cancelled && isInElement(trayRef.current, e.clientX, e.clientY)) {
             onSelect(null);
@@ -128,7 +148,60 @@ interface JigsawDrag {
   startY: number;
   maxMove: number;
   wasSelected: boolean;
+  canReturn: boolean;
+  canvasRect: DOMRect;
+  trayRect: DOMRect | null;
 }
+
+interface PendingBoardMove {
+  id: number;
+  targetX: number;
+  targetY: number;
+  dropActive: boolean;
+}
+
+const useCoalescedBoardMove = (
+  board: BoardSize,
+  updatePieces: (fn: (ps: Piece[]) => Piece[]) => void,
+  onDropHighlight: (active: boolean) => void
+) => {
+  const pendingRef = useRef<PendingBoardMove | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const flush = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const move = pendingRef.current;
+    if (!move) return;
+    pendingRef.current = null;
+    onDropHighlight(move.dropActive);
+    updatePieces(ps => {
+      const piece = ps.find(q => q.id === move.id);
+      return piece ? moveGroup(ps, move.id, move.targetX - piece.x, move.targetY - piece.y, board) : ps;
+    });
+  }, [board, onDropHighlight, updatePieces]);
+
+  const schedule = useCallback(
+    (move: PendingBoardMove) => {
+      pendingRef.current = move;
+      if (rafRef.current === null) rafRef.current = window.requestAnimationFrame(flush);
+    },
+    [flush]
+  );
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+      pendingRef.current = null;
+    },
+    []
+  );
+
+  return { schedule, flush };
+};
 
 // Handles board canvas pointer events: loose piece drag, tap-to-rotate (first
 // tap selects, subsequent tap rotates 36°), empty-board pan (or deselect on
@@ -147,6 +220,11 @@ export const useBoardPointers = (
 ) => {
   const gesture = useRef<BoardGesture<JigsawDrag>>(IDLE_GESTURE);
   const touches = useRef<Map<number, Point>>(new Map());
+  const { schedule: scheduleMove, flush: flushPendingMove } = useCoalescedBoardMove(
+    layout.board,
+    updatePieces,
+    onDropHighlight
+  );
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -158,6 +236,7 @@ export const useBoardPointers = (
         const prev = gesture.current;
         gesture.current = { mode: 'pinch', metrics: pairMetrics([...touches.current.values()] as [Point, Point]) };
         if (prev.mode === 'drag') {
+          flushPendingMove();
           onDropHighlight(false);
           if (prev.maxMove > TAP_MAX_MOVE) updatePieces(ps => settleGroup(ps, prev.id));
         }
@@ -166,7 +245,8 @@ export const useBoardPointers = (
       if (touches.current.size > 2) return;
     }
 
-    const p = clientToBoard(e.currentTarget, e.clientX, e.clientY, layout.scale, camera);
+    const canvasRect = e.currentTarget.getBoundingClientRect();
+    const p = rectToBoard(canvasRect, e.clientX, e.clientY, layout.scale, camera);
     const i = pieceAt(pieces, p);
     if (i < 0) {
       gesture.current = startPanGesture(e.pointerId, e.clientX, e.clientY);
@@ -181,7 +261,10 @@ export const useBoardPointers = (
       startX: e.clientX,
       startY: e.clientY,
       maxMove: 0,
-      wasSelected: isGroupSelected(pieces, selectedId, piece.id)
+      wasSelected: isGroupSelected(pieces, selectedId, piece.id),
+      canReturn: canReturnToTray(pieces, piece.id),
+      canvasRect,
+      trayRect: trayRef.current?.getBoundingClientRect() ?? null
     };
     onSelect(piece.id);
     updatePieces(ps => bringToFront(ps, i));
@@ -211,11 +294,12 @@ export const useBoardPointers = (
 
     g.maxMove = Math.max(g.maxMove, Math.hypot(e.clientX - g.startX, e.clientY - g.startY));
     if (g.maxMove <= TAP_MAX_MOVE) return;
-    onDropHighlight(isInElement(trayRef.current, e.clientX, e.clientY) && canReturnToTray(pieces, g.id));
-    const p = clientToBoard(e.currentTarget, e.clientX, e.clientY, layout.scale, camera);
-    updatePieces(ps => {
-      const piece = ps.find(q => q.id === g.id);
-      return piece ? moveGroup(ps, g.id, p.x - g.dx - piece.x, p.y - g.dy - piece.y, layout.board) : ps;
+    const p = rectToBoard(g.canvasRect, e.clientX, e.clientY, layout.scale, camera);
+    scheduleMove({
+      id: g.id,
+      targetX: p.x - g.dx,
+      targetY: p.y - g.dy,
+      dropActive: g.canReturn && pointInRect(g.trayRect, e.clientX, e.clientY)
     });
   };
 
@@ -236,13 +320,14 @@ export const useBoardPointers = (
     if (g.mode !== 'drag') return;
 
     gesture.current = IDLE_GESTURE;
+    flushPendingMove();
     onDropHighlight(false);
     if (shouldTapRotate(g.wasSelected, g.maxMove)) {
       updatePieces(ps => rotateGroup(ps, g.id, e.shiftKey ? -1 : 1));
       return;
     }
     if (g.maxMove <= TAP_MAX_MOVE) return;
-    if (isInElement(trayRef.current, e.clientX, e.clientY) && canReturnToTray(pieces, g.id)) {
+    if (g.canReturn && isInElement(trayRef.current, e.clientX, e.clientY)) {
       onSelect(null);
       updatePieces(ps => returnToTray(ps, g.id));
       return;

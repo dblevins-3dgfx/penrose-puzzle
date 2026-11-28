@@ -151,15 +151,28 @@ export interface JigsawView {
   board?: BoardSize;
 }
 
-export const drawJigsaw = (
+export const samePieceRefs = (a: readonly Piece[], b: readonly Piece[]): boolean =>
+  a.length === b.length && a.every((p, i) => p === b[i]);
+
+const resolvePictureRect = (
+  pieces: readonly Piece[],
+  picture: Picture,
+  pictureRect?: ReturnType<typeof coverRect>
+): ReturnType<typeof coverRect> =>
+  pictureRect ?? coverRect(picture.width, picture.height, boundsOf(pieces.map(p => p.home)));
+
+// Draws everything that stays unchanged while dragging loose pieces: the
+// solved-puzzle outline frame, optional faint Show picture, outer frame border,
+// and all locked pieces with their outlines and gold outer borders.
+export const drawJigsawStaticLayer = (
   ctx: CanvasRenderingContext2D,
-  { pieces, picture, settings, selectedId, board = DEFAULT_BOARD }: JigsawView
+  { pieces, picture, settings, board = DEFAULT_BOARD }: Omit<JigsawView, 'selectedId'>,
+  pictureRect?: ReturnType<typeof coverRect>
 ) => {
   ctx.clearRect(0, 0, board.width, board.height);
   if (pieces.length === 0) return;
   const homes = pieces.map(p => p.home);
-  const box = boundsOf(homes);
-  const rect = coverRect(picture.width, picture.height, box);
+  const rect = resolvePictureRect(pieces, picture, pictureRect);
 
   drawFrame(ctx, homes, settings.showOutlines);
   if (settings.showPicture) {
@@ -169,13 +182,43 @@ export const drawJigsaw = (
     ctx.restore();
   }
   drawFrameBorder(ctx, pieces);
+
+  const locked = pieces.filter(p => p.locked);
+  if (locked.length > 0) {
+    drawLayer(ctx, locked, picture, rect);
+    locked.forEach(p => drawOutline(ctx, p, false, settings.showOutlines));
+    locked.forEach(p => drawBorder(ctx, p));
+  }
+};
+
+// Draws only the loose on-board groups (and their selection outlines / gold
+// borders) on top of the static layer.
+export const drawJigsawLooseLayers = (
+  ctx: CanvasRenderingContext2D,
+  { pieces, picture, settings, selectedId }: JigsawView,
+  pictureRect?: ReturnType<typeof coverRect>
+) => {
+  if (pieces.length === 0) return;
+  const rect = resolvePictureRect(pieces, picture, pictureRect);
   // The selected piece's whole group is outlined in blue
   const selectedGroup = pieces.find(p => p.id === selectedId)?.group;
   for (const layer of drawLayers(pieces)) {
+    if (layer[0].locked) continue;
     drawLayer(ctx, layer, picture, rect);
-    layer.forEach(p => drawOutline(ctx, p, !p.locked && p.group === selectedGroup, settings.showOutlines));
+    layer.forEach(p => drawOutline(ctx, p, p.group === selectedGroup, settings.showOutlines));
     layer.forEach(p => drawBorder(ctx, p));
   }
+};
+
+export const drawJigsaw = (ctx: CanvasRenderingContext2D, view: JigsawView) => {
+  if (view.pieces.length === 0) {
+    const board = view.board ?? DEFAULT_BOARD;
+    ctx.clearRect(0, 0, board.width, board.height);
+    return;
+  }
+  const rect = resolvePictureRect(view.pieces, view.picture);
+  drawJigsawStaticLayer(ctx, view, rect);
+  drawJigsawLooseLayers(ctx, view, rect);
 };
 
 // Draws a single tray piece thumbnail centered inside a square `size x size`

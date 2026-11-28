@@ -1112,3 +1112,34 @@ test('symmetric layouts produce exact connected legal Penrose tilings with D5 (4
   assert.equal(direct.length, 40);
   assert.ok(isRotationSymmetric72(direct));
 });
+
+test('moveGroup and bringToFront preserve locked and tray piece object references for memoization and static layer caching', () => {
+  const { pieces, layout } = newPuzzleForViewport('medium', 42, { width: 1200, height: 800 });
+  // Lock piece 0, take piece 1 onto the board, leave pieces 2..N in the tray
+  let state = pieces.map((p, idx) =>
+    idx === 0 ? { ...p, x: p.home.x, y: p.home.y, rotation: p.home.rotation, locked: true, inTray: false } : p
+  );
+  const looseId = state[1].id;
+  state = takeFromTray(state, looseId, { x: 300, y: 250 }, layout.board);
+
+  const lockedBefore = state.filter(p => p.locked);
+  const trayBefore = trayPieces(state, 'all');
+
+  const looseIdx = state.findIndex(p => p.id === looseId);
+  const raised = bringToFront(state, looseIdx);
+  const moved = moveGroup(raised, looseId, 25, -15, layout.board);
+
+  const lockedAfter = moved.filter(p => p.locked);
+  const trayAfter = trayPieces(moved, 'all');
+
+  assert.equal(lockedAfter.length, lockedBefore.length);
+  assert.ok(
+    lockedAfter.every((p, i) => p === lockedBefore[i]),
+    'locked piece references stay identical during loose piece drag'
+  );
+  assert.equal(trayAfter.length, trayBefore.length);
+  assert.ok(
+    trayAfter.every((p, i) => p === trayBefore[i]),
+    'tray piece references stay identical during loose piece drag'
+  );
+});
