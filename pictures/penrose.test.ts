@@ -13,22 +13,21 @@ import {
 } from '../rules';
 import { boundsOf, newPuzzle } from '../jigsaw';
 import {
+  ARC_LOOP_PALETTE,
   INDEPENDENT_TILE_SIZE,
-  PENROSE_PALETTES,
   PENROSE_PICTURE_STYLES,
   PENROSE_TILING_GENERATORS,
   SUBDIVIDE_DEPTH,
   arcsForTile,
-  colorSchemeForSeed,
+  colorArcLoops,
   independentTiling,
   matchingTiling,
+  perceptualColorDistance,
   pictureTiles,
-  sampleGradientColor,
-  sampleTileColor,
   subdividedTiling,
   tileArcs,
+  traceArcLoops,
   type CircularArc,
-  type RGB,
   type TilingTile
 } from './penrose';
 
@@ -291,83 +290,132 @@ test('pictureTiles dispatches each Penrose picture style', () => {
 });
 
 // ---------------------------------------------------------------------
-// Seeded color palettes and asymmetric gradients
+// Connected arc loops & perceptually distinct loop coloring
 // ---------------------------------------------------------------------
 
-const rgbDist = (a: RGB, b: RGB) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-
-test('every curated stained-glass palette has four well-separated mid-value colors', () => {
-  assert.ok(PENROSE_PALETTES.length >= 4);
-  for (const palette of PENROSE_PALETTES) {
-    assert.equal(palette.colors.length, 4);
-    for (let i = 0; i < 4; i++) {
-      const [r, g, b] = palette.colors[i];
-      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      assert.ok(
-        luma > 45 && luma < 210,
-        `${palette.id}[${i}] luma ${luma} stays readable with dark leads & bright arcs`
-      );
-      for (let j = i + 1; j < 4; j++) {
-        assert.ok(rgbDist(palette.colors[i], palette.colors[j]) > 80, `${palette.id} colors ${i} & ${j} are distinct`);
-      }
-    }
-  }
-});
-
-test('colorSchemeForSeed is deterministic per seed and varies palettes, orientations, and gradient geometries across seeds', () => {
-  assert.deepEqual(colorSchemeForSeed(42), colorSchemeForSeed(42));
-  const schemes = Array.from({ length: 40 }, (_, i) => colorSchemeForSeed(i + 1));
-  const palettes = new Set(schemes.map(s => s.paletteId));
-  const gradients = new Set(schemes.map(s => s.gradient));
-  const angles = new Set(schemes.map(s => Math.round(s.angle * 100)));
-
-  assert.ok(palettes.size >= 4, 'multiple curated palettes appear across seeds');
-  assert.deepEqual([...gradients].sort(), ['bilinear', 'conic'], 'both bilinear and conic geometries appear');
-  assert.ok(angles.size > 20, 'gradient orientation varies widely across seeds');
-});
-
-test('both bilinear and conic gradients break 5-fold rotational symmetry to give clear placement clues', () => {
-  const box = { x: 100, y: 100, w: 400, h: 400 };
-  const cx = box.x + box.w / 2;
-  const cy = box.y + box.h / 2;
-  const radius = 140;
-
-  let testedBilinear = 0;
-  let testedConic = 0;
-  for (let seed = 1; seed <= 30; seed++) {
-    const scheme = colorSchemeForSeed(seed);
-    if (scheme.gradient === 'bilinear') testedBilinear++;
-    else testedConic++;
-
-    // Sample 5 points 72 degrees apart around the center (matching a D5 mandala's 5 petals)
-    const petals = Array.from({ length: 5 }, (_, k) => {
-      const a = (k * 72 * Math.PI) / 180;
-      return sampleGradientColor({ x: cx + radius * Math.cos(a), y: cy + radius * Math.sin(a) }, box, scheme);
-    });
-    for (let i = 0; i < 5; i++) {
-      for (let j = i + 1; j < 5; j++) {
-        assert.ok(
-          rgbDist(petals[i], petals[j]) > 20,
-          `seed ${seed} (${scheme.gradient}/${scheme.paletteId}) distinguishes petals ${i} and ${j}`
-        );
-      }
-    }
-  }
-  assert.ok(testedBilinear > 0 && testedConic > 0);
-});
-
-test('sampleTileColor keeps RGB values valid and shades kites brighter than darts at the same position', () => {
-  const homes = newPuzzle('small', 11).map(p => p.home);
-  const box = boundsOf(homes);
-  const scheme = colorSchemeForSeed(11);
-  const tiles = matchingTiling(homes);
-  for (const t of tiles) {
-    const [r, g, b] = sampleTileColor(t, box, scheme);
+test('ARC_LOOP_PALETTE contains high-contrast luminous colors readable on dark slate tiles', () => {
+  assert.ok(ARC_LOOP_PALETTE.length >= 18);
+  for (let i = 0; i < ARC_LOOP_PALETTE.length; i++) {
+    const [r, g, b] = ARC_LOOP_PALETTE[i];
     assert.ok(r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255);
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    assert.ok(luma >= 120, `palette[${i}] luma ${luma.toFixed(1)} stands out crisply against dark slate`);
+    for (let j = i + 1; j < ARC_LOOP_PALETTE.length; j++) {
+      assert.ok(
+        perceptualColorDistance(ARC_LOOP_PALETTE[i], ARC_LOOP_PALETTE[j]) > 55,
+        `palette[${i}] and palette[${j}] are perceptually distinct`
+      );
+    }
   }
-  const sameVerts = tiles[0].vertices;
-  const kiteCol = sampleTileColor({ type: 'kite', vertices: sameVerts, longEdge: TILE_SIZE }, box, scheme);
-  const dartCol = sampleTileColor({ type: 'dart', vertices: sameVerts, longEdge: TILE_SIZE }, box, scheme);
-  const luma = ([r, g, b]: RGB) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  assert.ok(luma(kiteCol) > luma(dartCol), 'kites render brighter than darts at the same spot');
+});
+
+const checkPairSharedLoop = (
+  ti: TilingTile,
+  tj: TilingTile,
+  loopI: { primary: number; secondary: number },
+  loopJ: { primary: number; secondary: number },
+  style: string
+) => {
+  const eps = 1e-3;
+  const arcsI = tileArcs(ti);
+  for (let ei = 0; ei < 4; ei++) {
+    const a1 = ti.vertices[ei],
+      b1 = ti.vertices[(ei + 1) % 4];
+    for (let ej = 0; ej < 4; ej++) {
+      const a2 = tj.vertices[ej],
+        b2 = tj.vertices[(ej + 1) % 4];
+      const shared = (dist(a1, a2) < eps && dist(b1, b2) < eps) || (dist(a1, b2) < eps && dist(b1, a2) < eps);
+      if (!shared) continue;
+      const fam = arcHitsOnEdge(arcsI, a1, b1)[0].family;
+      assert.equal(loopI[fam], loopJ[fam], `${style}: connected ${fam} arcs across shared edge share one loop`);
+    }
+  }
+};
+
+test('traceArcLoops partitions every arc into connected same-family components with exact continuity across shared edges', () => {
+  assert.deepEqual(traceArcLoops([]), []);
+
+  const homes = newPuzzle('medium', 42, true).map(p => p.home);
+  for (const style of PENROSE_PICTURE_STYLES) {
+    const tiles = pictureTiles(style, homes, 42);
+    const loops = traceArcLoops(tiles);
+
+    assert.ok(loops.length > 0);
+    assert.ok(loops.length < tiles.length * 2, `${style}: adjacent arcs merge into multi-arc loops/strands`);
+
+    // Every tile's primary and secondary arc belongs to exactly one loop
+    const loopByTile = Array.from({ length: tiles.length }, () => ({ primary: -1, secondary: -1 }));
+    let totalArcs = 0;
+    for (const loop of loops) {
+      assert.ok(loop.arcs.length > 0);
+      for (const ref of loop.arcs) {
+        assert.equal(ref.arc.family, loop.family, 'every arc in a component shares the same family');
+        assert.equal(loopByTile[ref.tileIndex][loop.family], -1, 'each tile arc appears in exactly one loop');
+        loopByTile[ref.tileIndex][loop.family] = loop.id;
+        totalArcs++;
+      }
+    }
+    assert.equal(totalArcs, tiles.length * 2);
+
+    // Every pair of arcs meeting at a shared edge belongs to the exact same component
+    for (let i = 0; i < tiles.length; i++) {
+      for (let j = i + 1; j < tiles.length; j++) {
+        checkPairSharedLoop(tiles[i], tiles[j], loopByTile[i], loopByTile[j], style);
+      }
+    }
+  }
+
+  // A 40-piece D5 symmetric mandala has both closed interior loops and open border strands
+  const mandalaTiles = matchingTiling(newPuzzle('large', 42, true).map(p => p.home));
+  const mandalaLoops = traceArcLoops(mandalaTiles);
+  assert.ok(
+    mandalaLoops.some(l => l.closed),
+    'symmetric mandala contains closed interior arc loops'
+  );
+  assert.ok(
+    mandalaLoops.some(l => !l.closed),
+    'bounded patch contains open border-crossing strands'
+  );
+});
+
+test('colorArcLoops is deterministic per seed, varies across seeds, and strongly separates tangent arcs on every tile', () => {
+  assert.deepEqual(colorArcLoops([], [], 42), []);
+
+  // Small matching puzzle: every loop fits inside the palette -> globally unique colors
+  const smallTiles = matchingTiling(newPuzzle('small', 7, true).map(p => p.home));
+  const smallLoops = traceArcLoops(smallTiles);
+  const smallColors = colorArcLoops(smallTiles, smallLoops, 7);
+  assert.equal(smallColors.length, smallLoops.length);
+  if (smallLoops.length <= ARC_LOOP_PALETTE.length) {
+    const keys = new Set(smallColors.map(c => c.join(',')));
+    assert.equal(keys.size, smallLoops.length, 'all loops get globally unique colors when count fits in palette');
+  }
+
+  // Determinism & variation across seeds
+  assert.deepEqual(colorArcLoops(smallTiles, smallLoops, 42), colorArcLoops(smallTiles, smallLoops, 42));
+  assert.notDeepEqual(colorArcLoops(smallTiles, smallLoops, 42), colorArcLoops(smallTiles, smallLoops, 43));
+
+  // Across all three Penrose styles (including Giant 100-piece subdivided),
+  // tangent primary/secondary arcs on every single tile must be visually distinct.
+  const giantHomes = newPuzzle('giant', 42, true).map(p => p.home);
+  for (const style of PENROSE_PICTURE_STYLES) {
+    const tiles = pictureTiles(style, giantHomes, 42);
+    const loops = traceArcLoops(tiles);
+    const colors = colorArcLoops(tiles, loops, 42);
+    const loopByTile = Array.from({ length: tiles.length }, () => [-1, -1]);
+    for (const loop of loops) {
+      const slot = loop.family === 'primary' ? 0 : 1;
+      for (const ref of loop.arcs) loopByTile[ref.tileIndex][slot] = loop.id;
+    }
+    let minTangentDist = Infinity;
+    for (const [pLoop, sLoop] of loopByTile) {
+      assert.notDeepEqual(colors[pLoop], colors[sLoop], `${style}: tangent arcs on a tile never share a color`);
+      const d = perceptualColorDistance(colors[pLoop], colors[sLoop]);
+      if (d < minTangentDist) minTangentDist = d;
+    }
+    assert.ok(
+      minTangentDist >= 80,
+      `${style} (giant): minimum tangent arc perceptual distance (${minTangentDist.toFixed(1)}) stays clearly separated`
+    );
+  }
 });
