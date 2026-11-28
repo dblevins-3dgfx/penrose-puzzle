@@ -3,165 +3,13 @@
 // Sandbox). Pure geometry/palette math is unit-tested in pictures/penrose.test.ts;
 // `makePenrosePicture` paints onto an offscreen canvas in the browser.
 
-import { PHI, TILE_SIZE, centroidOf, getVertices, type Point, type Tile } from '../rules';
+import { PHI, TILE_SIZE, getVertices, type Point, type Tile } from '../rules';
 import { deflateNTimes, joinToTiling, splitTile, sunHalves, type TilingTile } from '../penroseTiling';
 import { boundsOf, coverRect, seededRandom, type Box, type Picture, type PicturePlugin, type RGB } from './types';
 
 export type { RGB, TilingTile };
 export type PenrosePictureStyle = 'subdivided' | 'matching' | 'independent';
 export const PENROSE_PICTURE_STYLES: readonly PenrosePictureStyle[] = ['subdivided', 'matching', 'independent'];
-export type GradientKind = 'bilinear' | 'conic';
-
-export interface PenrosePalette {
-  id: string;
-  // Four harmonious jewel-tone stops in cyclic order around the hue wheel
-  // (used as [TL, TR, BR, BL] in bilinear mode and cyclic stops in conic mode).
-  colors: readonly [RGB, RGB, RGB, RGB];
-}
-
-export interface PenroseColorScheme {
-  paletteId: string;
-  gradient: GradientKind;
-  colors: readonly [RGB, RGB, RGB, RGB];
-  angle: number;
-  flip: boolean;
-  // Normalized off-center focal offset for conic sweeps (fraction of box size).
-  focalOffset: Point;
-}
-
-// Curated mid-value stained-glass palettes that keep dark lead lines and
-// bright gold/aqua Conway matching arcs crisp across every tile.
-export const PENROSE_PALETTES: readonly PenrosePalette[] = [
-  {
-    id: 'cathedral',
-    colors: [
-      [234, 152, 46], // golden amber
-      [196, 61, 108], // ruby rose
-      [66, 78, 184], // royal sapphire
-      [28, 156, 152] // peacock teal
-    ]
-  },
-  {
-    id: 'aurora',
-    colors: [
-      [168, 182, 48], // sunlit lime-gold
-      [32, 158, 128], // emerald jade
-      [52, 98, 202], // arctic cobalt
-      [176, 66, 164] // aurora orchid
-    ]
-  },
-  {
-    id: 'canyon',
-    colors: [
-      [228, 156, 48], // desert marigold
-      [198, 56, 72], // terracotta crimson
-      [118, 62, 166], // mesa plum
-      [34, 152, 148] // desert turquoise
-    ]
-  },
-  {
-    id: 'botanical',
-    colors: [
-      [156, 174, 46], // sunlit olive
-      [34, 146, 98], // forest emerald
-      [62, 86, 178], // twilight indigo
-      [206, 98, 56] // warm copper
-    ]
-  },
-  {
-    id: 'oceania',
-    colors: [
-      [228, 166, 50], // sunset gold
-      [220, 88, 76], // coral vermilion
-      [54, 92, 192], // cobalt ultramarine
-      [28, 160, 146] // seafoam teal
-    ]
-  },
-  {
-    id: 'prism',
-    colors: [
-      [228, 126, 44], // warm tangerine
-      [196, 58, 134], // jewel magenta
-      [44, 126, 204], // cerulean blue
-      [42, 164, 108] // rich jade
-    ]
-  }
-];
-
-const KITE_TINT: RGB = [255, 248, 232];
-const DART_SHADE: RGB = [15, 23, 42];
-
-const mixRgb = (a: RGB, b: RGB, t: number): RGB => [
-  a[0] + (b[0] - a[0]) * t,
-  a[1] + (b[1] - a[1]) * t,
-  a[2] + (b[2] - a[2]) * t
-];
-
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-
-// Deterministically selects a palette, gradient geometry, orientation, and
-// cyclic color rotation from the puzzle seed so every new puzzle has a fresh
-// color map while ?seed= stays 100% reproducible.
-export const colorSchemeForSeed = (seed: number): PenroseColorScheme => {
-  const random = seededRandom((seed ^ 0x9e3779b9) >>> 0);
-  const palette = PENROSE_PALETTES[Math.floor(random() * PENROSE_PALETTES.length)];
-  const shift = Math.floor(random() * 4);
-  const colors = [0, 1, 2, 3].map(i => palette.colors[(i + shift) % 4]) as [RGB, RGB, RGB, RGB];
-  const gradient: GradientKind = random() < 0.6 ? 'bilinear' : 'conic';
-  const angle = random() * 2 * Math.PI;
-  const flip = random() < 0.5;
-  const focalR = 0.12 + random() * 0.08;
-  const focalA = random() * 2 * Math.PI;
-  return {
-    paletteId: palette.id,
-    gradient,
-    colors,
-    angle,
-    flip,
-    focalOffset: { x: focalR * Math.cos(focalA), y: focalR * Math.sin(focalA) }
-  };
-};
-
-// Samples the unshaded stained-glass wash color at an arbitrary board point.
-export const sampleGradientColor = (p: Point, box: Box, scheme: PenroseColorScheme): RGB => {
-  const cx = box.x + box.w / 2;
-  const cy = box.y + box.h / 2;
-  const nx = (p.x - cx) / ((box.w || 1) / 2);
-  const ny = (p.y - cy) / ((box.h || 1) / 2);
-  const [c0, c1, c2, c3] = scheme.colors;
-
-  if (scheme.gradient === 'bilinear') {
-    const cos = Math.cos(scheme.angle);
-    const sin = Math.sin(scheme.angle);
-    const rx = nx * cos - ny * sin;
-    const ry = nx * sin + ny * cos;
-    const u = clamp01(0.5 + (scheme.flip ? -rx : rx) * 0.55);
-    const v = clamp01(0.5 + ry * 0.55);
-    return mixRgb(mixRgb(c0, c1, u), mixRgb(c3, c2, u), v);
-  }
-
-  const fx = cx + scheme.focalOffset.x * (box.w || 1);
-  const fy = cy + scheme.focalOffset.y * (box.h || 1);
-  const dir = scheme.flip ? -1 : 1;
-  const rawAngle = Math.atan2(p.y - fy, p.x - fx) * dir + scheme.angle;
-  const wrapped = ((rawAngle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  const pos = (wrapped / (2 * Math.PI)) * 4;
-  const idx = Math.floor(pos) % 4;
-  const frac = pos - Math.floor(pos);
-  // Smoothstep keeps sector transitions silky without flat banding
-  const smooth = frac * frac * (3 - 2 * frac);
-  const angular = mixRgb(scheme.colors[idx], scheme.colors[(idx + 1) % 4], smooth);
-  const radial = clamp01(Math.hypot(nx, ny) / 1.25);
-  return mixRgb(mixRgb(angular, KITE_TINT, 0.08), mixRgb(angular, DART_SHADE, 0.1), radial);
-};
-
-// Final stained-glass tile fill color, keeping kites subtly brighter/warmer
-// and darts deeper/cooler so tile shapes remain crisp.
-export const sampleTileColor = (tile: TilingTile, box: Box, scheme: PenroseColorScheme): RGB => {
-  const base = sampleGradientColor(centroidOf(tile.vertices), box, scheme);
-  const shaded = tile.type === 'kite' ? mixRgb(base, KITE_TINT, 0.16) : mixRgb(base, DART_SHADE, 0.26);
-  return [Math.round(shaded[0]), Math.round(shaded[1]), Math.round(shaded[2])];
-};
 
 export interface CircularArc {
   center: Point;
@@ -171,6 +19,59 @@ export interface CircularArc {
   anticlockwise: boolean;
   family: 'primary' | 'secondary';
 }
+
+export interface ArcRef {
+  tileIndex: number;
+  arc: CircularArc;
+}
+
+export interface ArcLoop {
+  id: number;
+  family: CircularArc['family'];
+  closed: boolean;
+  arcs: ArcRef[];
+}
+
+// 24 high-contrast luminous jewel tones tuned for dark slate stained-glass
+// backgrounds: first 12 span the full hue wheel at peak chroma, followed by 12
+// distinct luminous companion tones for dense Giant subdivided tilings.
+export const ARC_LOOP_PALETTE: readonly RGB[] = [
+  [255, 107, 107], // coral red
+  [255, 159, 67], // tangerine
+  [254, 211, 48], // bright gold
+  [208, 240, 78], // lime chartreuse
+  [72, 222, 128], // emerald green
+  [45, 224, 198], // turquoise mint
+  [56, 208, 255], // electric sky
+  [104, 162, 255], // bright cobalt
+  [162, 136, 255], // luminous violet
+  [216, 120, 255], // neon orchid
+  [255, 104, 204], // vivid magenta
+  [255, 114, 154], // rose pink
+  [255, 192, 120], // warm peach
+  [255, 242, 134], // sunlit lemon
+  [146, 240, 112], // spring green
+  [104, 242, 220], // seafoam aqua
+  [136, 228, 255], // ice cyan
+  [152, 198, 255], // periwinkle
+  [200, 174, 255], // soft lavender
+  [248, 166, 244], // pastel orchid
+  [255, 168, 188], // blush rose
+  [255, 130, 84], // vermilion
+  [52, 204, 160], // jade teal
+  [238, 242, 250] // luminous pearl
+];
+
+// Redmean weighted RGB perceptual distance (0 = identical, ~765 = max).
+export const perceptualColorDistance = (a: RGB, b: RGB): number => {
+  const rMean = (a[0] + b[0]) * 0.5;
+  const dr = a[0] - b[0];
+  const dg = a[1] - b[1];
+  const db = a[2] - b[2];
+  return Math.sqrt((2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db);
+};
+
+const PALETTE_DIST: number[][] = ARC_LOOP_PALETTE.map(a => ARC_LOOP_PALETTE.map(b => perceptualColorDistance(a, b)));
 
 export const SUBDIVIDE_DEPTH = 2;
 export const INDEPENDENT_TILE_SIZE = 38;
@@ -293,16 +194,265 @@ export const pictureTiles = (style: PenrosePictureStyle, homes: readonly Tile[],
   homes.length === 0 ? [] : PENROSE_TILING_GENERATORS[style](homes, seed);
 
 // ---------------------------------------------------------------------
+// Connected arc loop tracing & perceptually distinct loop coloring
+// ---------------------------------------------------------------------
+
+const makeDisjointSet = (n: number) => {
+  const parent = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    let c = x;
+    while (parent[c] !== r) {
+      const next = parent[c];
+      parent[c] = r;
+      c = next;
+    }
+    return r;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
+  };
+  return { find, union };
+};
+
+const gridKey = (cx: number, cy: number): string => `${cx},${cy}`;
+
+const forEachGridNeighbor = <T>(
+  buckets: ReadonlyMap<string, T[]>,
+  cx: number,
+  cy: number,
+  visit: (item: T) => void
+) => {
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const list = buckets.get(gridKey(cx + dx, cy + dy));
+      if (list) for (const item of list) visit(item);
+    }
+  }
+};
+
+const addGridEntry = <T>(buckets: Map<string, T[]>, cx: number, cy: number, entry: T) => {
+  const key = gridKey(cx, cy);
+  const existing = buckets.get(key);
+  if (existing) existing.push(entry);
+  else buckets.set(key, [entry]);
+};
+
+const arcEndpoint = (arc: CircularArc, angle: number): Point => ({
+  x: arc.center.x + arc.radius * Math.cos(angle),
+  y: arc.center.y + arc.radius * Math.sin(angle)
+});
+
+// Connects all Conway circular arcs across shared tile edges (matching
+// endpoints within tolerance, same arc family) into continuous closed loops
+// and open border-to-border strands, ordered deterministically.
+export const traceArcLoops = (tiles: readonly TilingTile[]): ArcLoop[] => {
+  if (tiles.length === 0) return [];
+  const longEdge = tiles[0].longEdge;
+  const cell = Math.max(0.1, longEdge * 0.02);
+  const tol = Math.max(0.02, longEdge * 0.005);
+  const tol2 = tol * tol;
+
+  const arcRefs: ArcRef[] = [];
+  for (let ti = 0; ti < tiles.length; ti++) {
+    const [p, s] = tileArcs(tiles[ti]);
+    arcRefs.push({ tileIndex: ti, arc: p }, { tileIndex: ti, arc: s });
+  }
+
+  const dsu = makeDisjointSet(arcRefs.length);
+  const matched = new Uint8Array(arcRefs.length);
+  const buckets = new Map<string, { arcIdx: number; x: number; y: number; family: CircularArc['family'] }[]>();
+
+  const registerEndpoint = (arcIdx: number, pt: Point, family: CircularArc['family']) => {
+    const cx = Math.floor(pt.x / cell);
+    const cy = Math.floor(pt.y / cell);
+    forEachGridNeighbor(buckets, cx, cy, other => {
+      if (other.family !== family || other.arcIdx === arcIdx) return;
+      const ex = pt.x - other.x;
+      const ey = pt.y - other.y;
+      if (ex * ex + ey * ey <= tol2) {
+        dsu.union(arcIdx, other.arcIdx);
+        matched[arcIdx]++;
+        matched[other.arcIdx]++;
+      }
+    });
+    addGridEntry(buckets, cx, cy, { arcIdx, x: pt.x, y: pt.y, family });
+  };
+
+  for (let i = 0; i < arcRefs.length; i++) {
+    const { arc } = arcRefs[i];
+    registerEndpoint(i, arcEndpoint(arc, arc.startAngle), arc.family);
+    registerEndpoint(i, arcEndpoint(arc, arc.endAngle), arc.family);
+  }
+
+  const byRoot = new Map<number, number[]>();
+  for (let i = 0; i < arcRefs.length; i++) {
+    const root = dsu.find(i);
+    const list = byRoot.get(root);
+    if (list) list.push(i);
+    else byRoot.set(root, [i]);
+  }
+
+  const loops: ArcLoop[] = [];
+  for (const indices of byRoot.values()) {
+    const closed = indices.every(i => matched[i] >= 2);
+    loops.push({
+      id: loops.length,
+      family: arcRefs[indices[0]].arc.family,
+      closed,
+      arcs: indices.map(i => arcRefs[i])
+    });
+  }
+  return loops;
+};
+
+interface LoopAdjacency {
+  // Loops that meet tangentially on the exact same tile (strongest contrast).
+  direct: Set<number>[];
+  // Loops passing through tiles that share a vertex (nearby ring contrast).
+  near: Set<number>[];
+}
+
+const buildLoopAdjacency = (tiles: readonly TilingTile[], loops: readonly ArcLoop[]): LoopAdjacency => {
+  const n = loops.length;
+  const direct = Array.from({ length: n }, () => new Set<number>());
+  const near = Array.from({ length: n }, () => new Set<number>());
+  const tileLoops: [number, number][] = Array.from({ length: tiles.length }, () => [-1, -1]);
+
+  for (const loop of loops) {
+    const slot = loop.family === 'primary' ? 0 : 1;
+    for (const ref of loop.arcs) {
+      if (ref.tileIndex >= 0 && ref.tileIndex < tiles.length) tileLoops[ref.tileIndex][slot] = loop.id;
+    }
+  }
+
+  for (const [pLoop, sLoop] of tileLoops) {
+    if (pLoop >= 0 && sLoop >= 0 && pLoop !== sLoop) {
+      direct[pLoop].add(sLoop);
+      direct[sLoop].add(pLoop);
+    }
+  }
+
+  if (tiles.length === 0) return { direct, near };
+  const cell = Math.max(0.2, tiles[0].longEdge * 0.05);
+  const tol = Math.max(0.05, tiles[0].longEdge * 0.01);
+  const tol2 = tol * tol;
+  const vertBuckets = new Map<string, { tileIndex: number; x: number; y: number }[]>();
+
+  const linkNearTiles = (ti: number, tj: number) => {
+    for (const u of tileLoops[ti]) {
+      if (u < 0) continue;
+      for (const v of tileLoops[tj]) {
+        if (v >= 0 && u !== v && !direct[u].has(v)) {
+          near[u].add(v);
+          near[v].add(u);
+        }
+      }
+    }
+  };
+
+  for (let ti = 0; ti < tiles.length; ti++) {
+    for (const v of tiles[ti].vertices) {
+      const cx = Math.floor(v.x / cell);
+      const cy = Math.floor(v.y / cell);
+      forEachGridNeighbor(vertBuckets, cx, cy, other => {
+        if (other.tileIndex === ti) return;
+        const ex = v.x - other.x;
+        const ey = v.y - other.y;
+        if (ex * ex + ey * ey <= tol2) linkNearTiles(ti, other.tileIndex);
+      });
+      addGridEntry(vertBuckets, cx, cy, { tileIndex: ti, x: v.x, y: v.y });
+    }
+  }
+
+  return { direct, near };
+};
+
+const pickBestPaletteIndex = (
+  direct: ReadonlySet<number>,
+  near: ReadonlySet<number>,
+  assigned: Int16Array,
+  usage: Uint16Array,
+  jitter: readonly number[]
+): number => {
+  const paletteSize = ARC_LOOP_PALETTE.length;
+  let bestIdx = 0;
+  let bestScore = -Infinity;
+
+  for (let ci = 0; ci < paletteSize; ci++) {
+    let minDirect = 765;
+    for (const nb of direct) {
+      const nci = assigned[nb];
+      if (nci >= 0) {
+        const d = PALETTE_DIST[ci][nci];
+        if (d < minDirect) minDirect = d;
+      }
+    }
+    let minNear = 765;
+    for (const nb of near) {
+      const nci = assigned[nb];
+      if (nci >= 0) {
+        const d = PALETTE_DIST[ci][nci];
+        if (d < minNear) minNear = d;
+      }
+    }
+    // Strongly avoid repeating or closely matching any tangent or nearby loop,
+    // while preferring unused palette entries so smaller puzzles stay 100% unique.
+    const unusedBonus = usage[ci] === 0 ? 55 : -usage[ci] * 14;
+    const score = Math.min(minDirect, minNear * 0.9) + minDirect * 0.45 + unusedBonus + jitter[ci];
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = ci;
+    }
+  }
+  return bestIdx;
+};
+
+// Assigns each connected arc loop a deterministic vivid RGB color that
+// maximizes perceptual separation across tangent and neighboring loops.
+export const colorArcLoops = (tiles: readonly TilingTile[], loops: readonly ArcLoop[], seed: number): RGB[] => {
+  if (loops.length === 0) return [];
+  const { direct, near } = buildLoopAdjacency(tiles, loops);
+  const random = seededRandom((seed ^ 0x9e3779b9) >>> 0);
+  const tie = loops.map(() => random());
+  const order = loops
+    .map((_, i) => i)
+    .sort((a, b) => {
+      const degDiff = direct[b].size + near[b].size - (direct[a].size + near[a].size);
+      if (degDiff !== 0) return degDiff;
+      const lenDiff = loops[b].arcs.length - loops[a].arcs.length;
+      return lenDiff !== 0 ? lenDiff : tie[a] - tie[b];
+    });
+
+  const assigned = new Int16Array(loops.length).fill(-1);
+  const usage = new Uint16Array(ARC_LOOP_PALETTE.length);
+
+  for (const loopId of order) {
+    const jitter = ARC_LOOP_PALETTE.map(() => random() * 14);
+    const chosen = pickBestPaletteIndex(direct[loopId], near[loopId], assigned, usage, jitter);
+    assigned[loopId] = chosen;
+    usage[chosen]++;
+  }
+
+  return Array.from(assigned, ci => [...ARC_LOOP_PALETTE[ci]] as RGB);
+};
+
+// ---------------------------------------------------------------------
 // Canvas painting & plugin descriptors
 // ---------------------------------------------------------------------
 
-const BG_COLOR = '#0f172a';
-const LEAD_COLOR = 'rgba(15, 23, 42, 0.42)';
-const ARC_CASING = 'rgba(15, 23, 42, 0.78)';
-const PRIMARY_ARC_COLOR = '#fef08a'; // luminous warm gold (kite O, dart M)
-const SECONDARY_ARC_COLOR = '#67e8f9'; // crisp aqua cyan (kite C, dart A')
+const BG_COLOR = '#0b1120';
+const KITE_SLATE_FILL = '#26344a';
+const DART_SLATE_FILL = '#172133';
+const LEAD_COLOR = 'rgba(7, 11, 20, 0.72)';
+const ARC_CASING = 'rgba(8, 13, 24, 0.92)';
 
 const RENDER_SCALE = 2;
+
+const rgbToCss = ([r, g, b]: RGB): string => `rgb(${r}, ${g}, ${b})`;
 
 const traceTile = (ctx: CanvasRenderingContext2D, tile: TilingTile) => {
   const [v0, v1, v2, v3] = tile.vertices;
@@ -314,7 +464,8 @@ const traceTile = (ctx: CanvasRenderingContext2D, tile: TilingTile) => {
   ctx.closePath();
 };
 
-const strokeArcs = (ctx: CanvasRenderingContext2D, arcs: CircularArc[], color: string, width: number) => {
+const strokeArcs = (ctx: CanvasRenderingContext2D, arcs: readonly CircularArc[], color: string, width: number) => {
+  if (arcs.length === 0) return;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
@@ -358,35 +509,50 @@ export const makePenrosePicture = (
   ctx.translate(-rect.x, -rect.y);
 
   const tiles = pictureTiles(style, homes, seed);
-  const scheme = colorSchemeForSeed(seed);
   const longEdge = tiles[0]?.longEdge ?? 40;
 
-  // 1. Stained-glass tile fills and subtle lead lines
+  // 1. Calm dark slate stained-glass tiles (subtle kite/dart contrast + dark lead)
   ctx.strokeStyle = LEAD_COLOR;
-  ctx.lineWidth = Math.max(0.75, longEdge * 0.032);
+  ctx.lineWidth = Math.max(0.8, longEdge * 0.034);
   ctx.lineJoin = 'round';
   for (const tile of tiles) {
     traceTile(ctx, tile);
-    const [r, g, b] = sampleTileColor(tile, box, scheme);
-    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    ctx.fillStyle = tile.type === 'kite' ? KITE_SLATE_FILL : DART_SLATE_FILL;
     ctx.fill();
     ctx.stroke();
   }
 
-  // 2. Circular matching arcs: casings first so tangent arcs never cut each other
-  const primary: CircularArc[] = [];
-  const secondary: CircularArc[] = [];
-  for (const tile of tiles) {
-    const [p, s] = tileArcs(tile);
-    primary.push(p);
-    secondary.push(s);
-  }
+  // 2. Uniquely colored Conway circular matching-arc loops: paint dark casings
+  // first so tangent arcs never cut each other, then colored ribbons (primary
+  // arcs slightly bolder than secondary arcs).
+  const loops = traceArcLoops(tiles);
+  const loopColors = colorArcLoops(tiles, loops, seed);
+  const primaryWidth = Math.max(2.0, longEdge * 0.095);
+  const secondaryWidth = Math.max(1.5, longEdge * 0.072);
+  const primaryCasing = primaryWidth + Math.max(1.8, longEdge * 0.075);
+  const secondaryCasing = secondaryWidth + Math.max(1.6, longEdge * 0.068);
 
-  const casingWidth = Math.max(2.6, longEdge * 0.135);
-  const arcWidth = Math.max(1.4, longEdge * 0.072);
-  strokeArcs(ctx, [...primary, ...secondary], ARC_CASING, casingWidth);
-  strokeArcs(ctx, primary, PRIMARY_ARC_COLOR, arcWidth);
-  strokeArcs(ctx, secondary, SECONDARY_ARC_COLOR, arcWidth);
+  const primaryArcs: CircularArc[] = [];
+  const secondaryArcs: CircularArc[] = [];
+  for (const loop of loops) {
+    const target = loop.family === 'primary' ? primaryArcs : secondaryArcs;
+    for (const ref of loop.arcs) target.push(ref.arc);
+  }
+  strokeArcs(ctx, secondaryArcs, ARC_CASING, secondaryCasing);
+  strokeArcs(ctx, primaryArcs, ARC_CASING, primaryCasing);
+
+  for (const family of ['secondary', 'primary'] as const) {
+    const width = family === 'primary' ? primaryWidth : secondaryWidth;
+    for (const loop of loops) {
+      if (loop.family !== family) continue;
+      strokeArcs(
+        ctx,
+        loop.arcs.map(r => r.arc),
+        rgbToCss(loopColors[loop.id]),
+        width
+      );
+    }
+  }
 
   ctx.restore();
   return { image: canvas, width: canvas.width, height: canvas.height };
