@@ -1,12 +1,13 @@
 // Scrollable tray for unplaced jigsaw pieces (spec 9): right-hand sidebar in
 // landscape, horizontal bottom strip in portrait, with an All / Edges filter.
 import { memo, useEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { coverRect, isEdgePiece, trayPieces, type Piece, type TrayFilter } from '../jigsaw';
+import { coverRect, isEdgePiece, type Piece, type TrayFilter } from '../jigsaw';
 import { drawPieceThumb, type Picture } from './jigsawDraw';
 
 interface Props {
   trayRef: RefObject<HTMLDivElement | null>;
-  pieces: Piece[];
+  allInTray: Piece[];
+  edgesInTray: Piece[];
   picture: Picture;
   pictureRect: ReturnType<typeof coverRect>;
   showOutlines: boolean;
@@ -92,83 +93,89 @@ const FilterPills = ({
   </div>
 );
 
-export const JigsawTray = ({
-  trayRef,
-  pieces,
-  picture,
-  pictureRect,
-  showOutlines,
-  filter,
-  onFilter,
-  isPortrait,
-  dropHighlight,
-  onStartFromTray
-}: Props) => {
-  const allInTray = trayPieces(pieces, 'all');
-  const edgesInTray = trayPieces(pieces, 'edges');
-  const shown = filter === 'edges' ? edgesInTray : allInTray;
+export const JigsawTray = memo(
+  ({
+    trayRef,
+    allInTray,
+    edgesInTray,
+    picture,
+    pictureRect,
+    showOutlines,
+    filter,
+    onFilter,
+    isPortrait,
+    dropHighlight,
+    onStartFromTray
+  }: Props) => {
+    const shown = filter === 'edges' ? edgesInTray : allInTray;
 
-  const containerClass = isPortrait
-    ? 'shrink-0 border-t border-slate-700/70 flex flex-col'
-    : 'w-[calc(10rem+env(safe-area-inset-right))] lg:w-[calc(11rem+env(safe-area-inset-right))] shrink-0 border-l border-slate-700/70 flex flex-col';
+    const containerClass = isPortrait
+      ? 'shrink-0 border-t border-slate-700/70 flex flex-col'
+      : 'w-[calc(10rem+env(safe-area-inset-right))] lg:w-[calc(11rem+env(safe-area-inset-right))] shrink-0 border-l border-slate-700/70 flex flex-col';
 
-  const containerStyle = isPortrait
-    ? {
-        paddingBottom: 'env(safe-area-inset-bottom)',
-        paddingLeft: 'env(safe-area-inset-left)',
-        paddingRight: 'env(safe-area-inset-right)'
-      }
-    : {
-        paddingRight: 'env(safe-area-inset-right)',
-        paddingBottom: 'env(safe-area-inset-bottom)'
-      };
+    const containerStyle = isPortrait
+      ? {
+          paddingBottom: 'env(safe-area-inset-bottom)',
+          paddingLeft: 'env(safe-area-inset-left)',
+          paddingRight: 'env(safe-area-inset-right)'
+        }
+      : {
+          paddingRight: 'env(safe-area-inset-right)',
+          paddingBottom: 'env(safe-area-inset-bottom)'
+        };
 
-  const listClass = isPortrait
-    ? 'h-[76px] flex flex-row items-center gap-1.5 px-2 py-1 overflow-x-auto overflow-y-hidden overscroll-contain'
-    : 'flex-1 min-h-0 grid grid-cols-2 content-start justify-items-center gap-1.5 p-1.5 overflow-y-auto overflow-x-hidden overscroll-contain';
+    const listClass = isPortrait
+      ? 'h-[76px] flex flex-row items-center gap-1.5 px-2 py-1 overflow-x-auto overflow-y-hidden overscroll-contain'
+      : 'flex-1 min-h-0 grid grid-cols-2 content-start justify-items-center gap-1.5 p-1.5 overflow-y-auto overflow-x-hidden overscroll-contain';
 
-  return (
-    <aside
-      ref={trayRef}
-      aria-label="Piece tray"
-      style={containerStyle}
-      className={`${containerClass} ${
-        dropHighlight ? 'bg-slate-800 ring-2 ring-inset ring-sky-400' : 'bg-slate-800/90'
-      }`}
-    >
-      <div className="px-2 py-1 border-b border-slate-700/60 flex items-center justify-between gap-1 shrink-0">
-        {dropHighlight ? (
-          <span className="text-xs font-semibold text-sky-300">Drop to return to tray</span>
-        ) : (
-          <FilterPills filter={filter} onFilter={onFilter} allCount={allInTray.length} edgeCount={edgesInTray.length} />
-        )}
-      </div>
-
-      <div className={listClass} style={{ touchAction: isPortrait ? 'pan-x' : 'pan-y' }}>
-        {shown.length > 0 ? (
-          shown.map(p => (
-            <PieceThumb
-              key={p.id}
-              piece={p}
-              picture={picture}
-              pictureRect={pictureRect}
-              showOutlines={showOutlines}
-              isPortrait={isPortrait}
-              onStart={onStartFromTray}
+    return (
+      <aside
+        ref={trayRef}
+        aria-label="Piece tray"
+        style={containerStyle}
+        className={`${containerClass} ${
+          dropHighlight ? 'bg-slate-800 ring-2 ring-inset ring-sky-400' : 'bg-slate-800/90'
+        }`}
+      >
+        <div className="px-2 py-1 border-b border-slate-700/60 flex items-center justify-between gap-1 shrink-0">
+          {dropHighlight ? (
+            <span className="text-xs font-semibold text-sky-300">Drop to return to tray</span>
+          ) : (
+            <FilterPills
+              filter={filter}
+              onFilter={onFilter}
+              allCount={allInTray.length}
+              edgeCount={edgesInTray.length}
             />
-          ))
-        ) : (
-          <div className="col-span-2 text-xs text-slate-400 text-center py-2 px-1">
-            {allInTray.length === 0 ? (
-              'All pieces on board'
-            ) : (
-              <button type="button" onClick={() => onFilter('all')} className="text-sky-300 hover:underline">
-                No edge pieces left — show all
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-    </aside>
-  );
-};
+          )}
+        </div>
+
+        <div className={listClass} style={{ touchAction: isPortrait ? 'pan-x' : 'pan-y' }}>
+          {shown.length > 0 ? (
+            shown.map(p => (
+              <PieceThumb
+                key={p.id}
+                piece={p}
+                picture={picture}
+                pictureRect={pictureRect}
+                showOutlines={showOutlines}
+                isPortrait={isPortrait}
+                onStart={onStartFromTray}
+              />
+            ))
+          ) : (
+            <div className="col-span-2 text-xs text-slate-400 text-center py-2 px-1">
+              {allInTray.length === 0 ? (
+                'All pieces on board'
+              ) : (
+                <button type="button" onClick={() => onFilter('all')} className="text-sky-300 hover:underline">
+                  No edge pieces left — show all
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+);

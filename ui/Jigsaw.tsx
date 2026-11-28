@@ -18,6 +18,7 @@ import {
   coverRect,
   isSolved,
   newPuzzleForViewport,
+  orderedBorderLoops,
   progress,
   repositionForViewport,
   resolveTrayFilter,
@@ -40,7 +41,7 @@ import {
 import type { JigsawSettings, PictureStyle, PuzzleSize } from '../settings';
 import { formatDebugInfo } from '../debugInfo';
 import { collectDebugEnvironment } from './collectDebugEnv';
-import type { Picture } from './jigsawDraw';
+import { samePieceRefs, type Picture } from './jigsawDraw';
 import { getPicturePlugin } from '../pictures';
 import { JigsawHelp } from './JigsawHelp';
 import { JigsawSettingsDialog } from './JigsawSettingsDialog';
@@ -63,7 +64,8 @@ const useJigsawPicture = (style: PictureStyle, homes: Piece['home'][], seed: num
     [custom, style, homes, seed, pixelScale]
   );
 
-  const chooseFile = (file: File) => {
+  const clearCustom = useCallback(() => setCustom(null), []);
+  const chooseFile = useCallback((file: File) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -71,9 +73,9 @@ const useJigsawPicture = (style: PictureStyle, homes: Piece['home'][], seed: num
       URL.revokeObjectURL(url);
     };
     img.src = url;
-  };
+  }, []);
 
-  return { picture, isCustom: custom !== null, clearCustom: () => setCustom(null), chooseFile };
+  return { picture, isCustom: custom !== null, clearCustom, chooseFile };
 };
 
 interface PuzzleState {
@@ -82,9 +84,16 @@ interface PuzzleState {
   symmetric: boolean;
   baseHomes: Piece['home'][];
   pieces: Piece[];
+  homeBounds: ReturnType<typeof boundsOf>;
+  borderLoops: Point[][];
+  trayAll: Piece[];
+  trayEdges: Piece[];
   layout: ViewportLayout;
   trayFilter: TrayFilter;
 }
+
+const homeBoundsOf = (pieces: readonly Piece[]) =>
+  pieces.length ? boundsOf(pieces.map(p => p.home)) : { x: 0, y: 0, w: 0, h: 0 };
 
 const makePuzzleState = (
   size: PuzzleSize,
@@ -94,7 +103,19 @@ const makePuzzleState = (
   symmetric: boolean
 ): PuzzleState => {
   const { pieces, layout } = newPuzzleForViewport(size, seed, { width, height }, symmetric);
-  return { size, seed, symmetric, baseHomes: pieces.map(p => p.home), pieces, layout, trayFilter: 'all' };
+  return {
+    size,
+    seed,
+    symmetric,
+    baseHomes: pieces.map(p => p.home),
+    pieces,
+    homeBounds: homeBoundsOf(pieces),
+    borderLoops: orderedBorderLoops(pieces),
+    trayAll: trayPieces(pieces, 'all'),
+    trayEdges: trayPieces(pieces, 'edges'),
+    layout,
+    trayFilter: 'all'
+  };
 };
 
 const FIT_TRANSITION_MS = 650;
@@ -226,15 +247,23 @@ const usePuzzleViewportSync = (
       setCamera(DEFAULT_CAMERA);
       return;
     }
-    setPuzzle(prev => ({ ...prev, ...repositionForViewport(prev.pieces, { width: vpWidth, height: vpHeight }) }));
+    setPuzzle(prev => {
+      const next = repositionForViewport(prev.pieces, { width: vpWidth, height: vpHeight });
+      return {
+        ...prev,
+        ...next,
+        homeBounds: homeBoundsOf(next.pieces),
+        borderLoops: orderedBorderLoops(next.pieces),
+        trayAll: trayPieces(next.pieces, 'all'),
+        trayEdges: trayPieces(next.pieces, 'edges')
+      };
+    });
     clampToViewport({ width: vpWidth, height: vpHeight });
   }, [measured, vpWidth, vpHeight, setPuzzle, setCamera, clampToViewport]);
 };
 
-const computePictureRect = (picture: Picture, pieces: readonly Piece[]) =>
-  pieces.length
-    ? coverRect(picture.width, picture.height, boundsOf(pieces.map(p => p.home)))
-    : { x: 0, y: 0, w: 1, h: 1 };
+const computePictureRect = (picture: Picture, box: ReturnType<typeof boundsOf>) =>
+  box.w > 0 && box.h > 0 ? coverRect(picture.width, picture.height, box) : { x: 0, y: 0, w: 1, h: 1 };
 
 const useJigsawSession = (
   settings: JigsawSettings,
@@ -257,11 +286,16 @@ const useJigsawSession = (
 
   usePuzzleViewportSync(measured, vpWidth, vpHeight, setPuzzle, cam.setCamera, cam.clampToViewport);
 
-  const startPuzzle = (s: PuzzleSize, sym = settings.symmetric) => {
-    setPuzzle(makePuzzleState(s, newSeed(), vpWidth, vpHeight, sym));
-    cam.resetZoom();
-    setSelectedId(null);
-  };
+  const { resetZoom } = cam;
+  const startPuzzle = useCallback(
+    (s: PuzzleSize, sym = settings.symmetric) => {
+      setPuzzle(makePuzzleState(s, newSeed(), vpWidth, vpHeight, sym));
+      resetZoom();
+      setSelectedId(null);
+    },
+    [settings.symmetric, vpWidth, vpHeight, resetZoom]
+  );
+  const restartPuzzle = useCallback(() => startPuzzle(puzzle.size), [startPuzzle, puzzle.size]);
 
   const setTrayFilter = useCallback((filter: TrayFilter) => {
     setPuzzle(prev => ({ ...prev, trayFilter: resolveTrayFilter(prev.pieces, filter) }));
@@ -280,7 +314,17 @@ const useJigsawSession = (
   const updatePieces = useCallback((fn: (ps: Piece[]) => Piece[]) => {
     setPuzzle(prev => {
       const nextPieces = fn(prev.pieces);
-      return { ...prev, pieces: nextPieces, trayFilter: resolveTrayFilter(nextPieces, prev.trayFilter) };
+      const nextAll = trayPieces(nextPieces, 'all');
+      const nextEdges = trayPieces(nextPieces, 'edges');
+      const trayAll = samePieceRefs(prev.trayAll, nextAll) ? prev.trayAll : nextAll;
+      const trayEdges = samePieceRefs(prev.trayEdges, nextEdges) ? prev.trayEdges : nextEdges;
+      return {
+        ...prev,
+        pieces: nextPieces,
+        trayAll,
+        trayEdges,
+        trayFilter: resolveTrayFilter(nextPieces, prev.trayFilter)
+      };
     });
   }, []);
 
@@ -295,7 +339,7 @@ const useJigsawSession = (
     puzzle,
     selectedId,
     setSelectedId,
-    startPuzzle,
+    restartPuzzle,
     setTrayFilter,
     changeSize,
     changeSymmetric,
@@ -322,7 +366,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   const cam = useBoardCamera(viewport, settings.effects);
   const session = useJigsawSession(settings, patchSettings, vpWidth, vpHeight, measured, cam);
   const { puzzle, selectedId } = session;
-  const { size, pieces, layout, trayFilter } = puzzle;
+  const { pieces, layout, trayFilter } = puzzle;
 
   const pic = useJigsawPicture(
     settings.picture,
@@ -336,10 +380,16 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   const { placed, total } = progress(pieces);
   const solved = isSolved(pieces);
 
-  const selectPicture = (style: PictureStyle) => {
-    pic.clearCustom();
-    patchSettings({ picture: style });
-  };
+  const { clearCustom } = pic;
+  const selectPicture = useCallback(
+    (style: PictureStyle) => {
+      clearCustom();
+      patchSettings({ picture: style });
+    },
+    [clearCustom, patchSettings]
+  );
+  const openSettings = useCallback(() => setOverlay('settings'), []);
+  const openHelp = useCallback(() => setOverlay('help'), []);
 
   const handleStartFromTray = useTrayInteraction(
     canvasRef,
@@ -370,7 +420,10 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   usePreventSafariGesture(canvasRef);
   const closeOverlay = useCallback(() => setOverlay('none'), []);
 
-  const pictureRect = useMemo(() => computePictureRect(pic.picture, pieces), [pic.picture, pieces]);
+  const pictureRect = useMemo(
+    () => computePictureRect(pic.picture, puzzle.homeBounds),
+    [pic.picture, puzzle.homeBounds]
+  );
   const view = useMemo(
     () => ({ pieces, picture: pic.picture, settings, selectedId, board: layout.board }),
     [pieces, pic.picture, settings, selectedId, layout.board]
@@ -379,6 +432,8 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   const { borderToast } = useJigsawRenderAndEffects(
     canvasRef,
     view,
+    pictureRect,
+    puzzle.borderLoops,
     puzzleKey,
     vpWidth,
     vpHeight,
@@ -396,15 +451,15 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
     <div className="w-full h-dvh overflow-hidden bg-slate-900 flex flex-col game-shell">
       <JigsawToolbar
         modeSwitch={modeSwitch}
-        onNewPuzzle={() => session.startPuzzle(size)}
+        onNewPuzzle={session.restartPuzzle}
         picture={pictureLabel}
         onPicture={selectPicture}
         onChoosePicture={pic.chooseFile}
         placed={placed}
         total={total}
         solved={solved}
-        onOpenSettings={() => setOverlay('settings')}
-        onOpenHelp={() => setOverlay('help')}
+        onOpenSettings={openSettings}
+        onOpenHelp={openHelp}
       />
 
       <div className={`flex-1 min-h-0 flex ${isPortrait ? 'flex-col' : 'flex-row'}`}>
@@ -432,7 +487,8 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
 
         <JigsawTray
           trayRef={trayRef}
-          pieces={pieces}
+          allInTray={puzzle.trayAll}
+          edgesInTray={puzzle.trayEdges}
           picture={pic.picture}
           pictureRect={pictureRect}
           showOutlines={settings.showOutlines}

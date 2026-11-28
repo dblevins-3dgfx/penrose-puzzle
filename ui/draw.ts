@@ -194,10 +194,12 @@ export interface Preview {
   valid: boolean;
 }
 
-export const drawBoard = (
+// Draws everything that stays unchanged while dragging or rotating a loose
+// preview tile: the playfield sheet, grid, perimeter, placed tiles, and green
+// connected-edge highlights.
+export const drawSandboxStaticLayer = (
   ctx: CanvasRenderingContext2D,
   tiles: Tile[],
-  preview: Preview | null,
   board: BoardSize = DEFAULT_BOARD,
   indicators: SandboxTileIndicators = DEFAULT_SANDBOX_INDICATORS
 ) => {
@@ -214,7 +216,26 @@ export const drawBoard = (
 
   tiles.forEach(tile => drawTile(ctx, tile, indicators));
   drawConnectedEdges(ctx, tiles);
+};
+
+export const drawSandboxPreview = (
+  ctx: CanvasRenderingContext2D,
+  preview: Preview | null,
+  board: BoardSize = DEFAULT_BOARD,
+  indicators: SandboxTileIndicators = DEFAULT_SANDBOX_INDICATORS
+) => {
   if (preview) drawPreview(ctx, preview.tile, preview.valid, board, indicators);
+};
+
+export const drawBoard = (
+  ctx: CanvasRenderingContext2D,
+  tiles: Tile[],
+  preview: Preview | null,
+  board: BoardSize = DEFAULT_BOARD,
+  indicators: SandboxTileIndicators = DEFAULT_SANDBOX_INDICATORS
+) => {
+  drawSandboxStaticLayer(ctx, tiles, board, indicators);
+  drawSandboxPreview(ctx, preview, board, indicators);
 };
 
 // Draws a single Kite or Dart centered inside a square `size x size` tray icon.

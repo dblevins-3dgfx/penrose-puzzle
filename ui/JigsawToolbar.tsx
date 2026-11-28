@@ -1,6 +1,6 @@
 // The jigsaw's single slim top bar: brand, mode switch, New puzzle, Picture,
 // Your picture, progress, Settings (which holds Puzzle size) and How to Play (spec 9).
-import { useRef, type ChangeEvent, type ReactNode } from 'react';
+import { memo, useRef, type ChangeEvent, type ReactNode } from 'react';
 import { CircleHelp, ImagePlus, Settings, Shuffle, Sparkles } from 'lucide-react';
 import type { PictureStyle } from '../settings';
 import { PICTURE_PLUGINS } from '../pictures';
@@ -23,7 +23,7 @@ const control =
 const selectClass =
   'bg-slate-700 text-white px-2 py-2 sm:py-1.5 min-h-9 sm:min-h-0 rounded-md text-sm max-w-32 sm:max-w-none min-w-0';
 
-export const JigsawToolbar = (props: Props) => {
+export const JigsawToolbar = memo((props: Props) => {
   const fileInput = useRef<HTMLInputElement>(null);
   const choose = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -128,4 +128,4 @@ export const JigsawToolbar = (props: Props) => {
       </div>
     </div>
   );
-};
+});
