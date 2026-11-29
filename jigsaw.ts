@@ -274,6 +274,9 @@ export interface Piece {
   locked: boolean;
   // True while the piece sits in the scrollable piece tray instead of on the board.
   inTray: boolean;
+  // Set when a loose piece is returned from the board to the tray so it stays
+  // pinned at the top of its shape section (higher = more recently returned).
+  returned?: number;
   // Pieces snapped together share a group and move as one. A piece on its
   // own is a group of one, numbered with its id.
   group: number;
@@ -381,7 +384,7 @@ export const newPuzzle = (size: PuzzleSize, seed: number, symmetric = true): Pie
 };
 
 // A new puzzle sized and centered for the given CSS pixel viewport, with all
-// pieces starting in the scrollable piece tray in shuffled order at random angles.
+// pieces starting in the scrollable piece tray in shuffled order.
 export const newPuzzleForViewport = (
   size: PuzzleSize,
   seed: number,
@@ -401,7 +404,7 @@ export const newPuzzleForViewport = (
     home,
     x: layout.frameCenter.x,
     y: layout.frameCenter.y,
-    rotation: Math.floor(random() * 10) * ROTATION_STEP,
+    rotation: TRAY_SPAWN_ROTATION,
     locked: false,
     inTray: true,
     group: id,
@@ -550,10 +553,118 @@ export const repositionForViewport = (
 // Piece tray
 // ---------------------------------------------------------------------
 
+// Every tray thumbnail renders with its 72° apex pointing straight upward (90°).
+// On the board, pieces must sit at a multiple of 36°, so lifting a piece from
+// the tray spawns it at 72° (18° from upright) to avoid a jarring flip while
+// keeping every home angle reachable in 36° steps.
+export const TRAY_THUMB_ROTATION = 90;
+export const TRAY_SPAWN_ROTATION = 72;
+
 export type TrayFilter = 'all' | 'edges';
+export type TraySort = 'default' | 'color';
+
+export interface PieceColorKey {
+  achromatic: boolean;
+  hue: number;
+  sat: number;
+  lum: number;
+}
+
+export interface TraySections {
+  kites: Piece[];
+  darts: Piece[];
+}
+
+export const rgbToColorKey = (r: number, g: number, b: number): PieceColorKey => {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const chroma = max - min;
+  const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+  const sat = max > 0 ? chroma / max : 0;
+  if (chroma < 0.13 || sat < 0.14) return { achromatic: true, hue: 0, sat, lum };
+  let h = 0;
+  if (max === rn) h = ((gn - bn) / chroma) % 6;
+  else if (max === gn) h = (bn - rn) / chroma + 2;
+  else h = (rn - gn) / chroma + 4;
+  return { achromatic: false, hue: (h * 60 + 360) % 360, sat, lum };
+};
+
+// Summarizes a piece's sampled RGB pixels into a single sort key. Hue is
+// weighted by squared chroma so vivid matching-arc loops on dark-slate Penrose
+// tiles still cluster cleanly by loop color instead of washing out to gray.
+export const accumulateColorKey = (samples: readonly { r: number; g: number; b: number }[]): PieceColorKey => {
+  if (samples.length === 0) return { achromatic: true, hue: 0, sat: 0, lum: 0.5 };
+  let lumSum = 0;
+  let cosSum = 0;
+  let sinSum = 0;
+  let chromaWeight = 0;
+  let satWeighted = 0;
+  for (const { r, g, b } of samples) {
+    const k = rgbToColorKey(r, g, b);
+    lumSum += k.lum;
+    if (!k.achromatic) {
+      const chroma = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+      const w = chroma * chroma;
+      const rad = (k.hue * Math.PI) / 180;
+      cosSum += w * Math.cos(rad);
+      sinSum += w * Math.sin(rad);
+      satWeighted += w * k.sat;
+      chromaWeight += w;
+    }
+  }
+  const lum = lumSum / samples.length;
+  if (chromaWeight / samples.length < 0.004) return { achromatic: true, hue: 0, sat: 0, lum };
+  const hue = ((Math.atan2(sinSum, cosSum) * 180) / Math.PI + 360) % 360;
+  return { achromatic: false, hue, sat: satWeighted / chromaWeight, lum };
+};
+
+const HUE_BAND_DEG = 20;
+
+export const compareColorKeys = (a: PieceColorKey, b: PieceColorKey): number => {
+  if (a.achromatic !== b.achromatic) return a.achromatic ? 1 : -1;
+  if (a.achromatic) return b.lum - a.lum;
+  const bandDiff = Math.floor(a.hue / HUE_BAND_DEG) - Math.floor(b.hue / HUE_BAND_DEG);
+  if (bandDiff !== 0) return bandDiff;
+  const lumDiff = b.lum - a.lum;
+  if (Math.abs(lumDiff) > 0.02) return lumDiff;
+  return a.hue - b.hue;
+};
 
 export const trayPieces = (pieces: readonly Piece[], filter: TrayFilter = 'all'): Piece[] =>
   pieces.filter(p => p.inTray && !p.locked && (filter === 'all' || isEdgePiece(p)));
+
+// Partitions visible tray pieces into Kites and Darts sections. Within each
+// section:
+//   1. Pieces returned from the board stay pinned at the top (most recent first).
+//   2. In 'default' sort, multi-border "corner" pieces come first (border count
+//      descending), preserving the shuffled order within each tier.
+//   3. In 'color' sort, pieces cluster by dominant artwork hue & luminance.
+export const organizeTrayPieces = (
+  pieces: readonly Piece[],
+  filter: TrayFilter,
+  sort: TraySort = 'default',
+  colorKeys?: ReadonlyMap<number, PieceColorKey>
+): TraySections => {
+  const visible = trayPieces(pieces, filter);
+  const compare = (a: Piece, b: Piece): number => {
+    const aRet = a.returned ?? -1;
+    const bRet = b.returned ?? -1;
+    if (aRet !== bRet) return bRet - aRet;
+    if (sort === 'color' && colorKeys) {
+      const ka = colorKeys.get(a.id);
+      const kb = colorKeys.get(b.id);
+      if (ka && kb) return compareColorKeys(ka, kb);
+      if (ka || kb) return ka ? -1 : 1;
+    }
+    return b.border.length - a.border.length;
+  };
+  const kites = visible.filter(p => p.home.type === 'kite').sort(compare);
+  const darts = visible.filter(p => p.home.type === 'dart').sort(compare);
+  return { kites, darts };
+};
 
 // Automatically switches the tray filter from 'edges' back to 'all' once no
 // edge pieces remain in the tray.
@@ -572,7 +683,7 @@ export const takeFromTray = (
   if (i < 0 || pieces[i].locked || !pieces[i].inTray) return [...pieces];
   const x = Math.max(0, Math.min(board.width, at.x));
   const y = Math.max(0, Math.min(board.height, at.y));
-  const taken: Piece = { ...pieces[i], inTray: false, x, y };
+  const taken: Piece = { ...pieces[i], inTray: false, returned: undefined, x, y };
   return [...pieces.filter((_, idx) => idx !== i), taken];
 };
 
@@ -603,11 +714,16 @@ export const canReturnToTray = (pieces: readonly Piece[], id: number): boolean =
   return pieces.filter(p => p.group === piece.group).length === 1;
 };
 
-// Returns a single ungrouped loose piece to the top of the tray.
+// Returns a single ungrouped loose piece to the tray, pinning it at the top of
+// its shape section and resetting its spawn rotation to near-upright.
 export const returnToTray = (pieces: readonly Piece[], id: number): Piece[] => {
   if (!canReturnToTray(pieces, id)) return [...pieces];
   const piece = pieces.find(p => p.id === id)!;
-  return [{ ...piece, inTray: true }, ...pieces.filter(p => p.id !== id)];
+  const maxReturned = pieces.reduce((m, p) => Math.max(m, p.returned ?? 0), 0);
+  return [
+    { ...piece, inTray: true, rotation: TRAY_SPAWN_ROTATION, returned: maxReturned + 1 },
+    ...pieces.filter(p => p.id !== id)
+  ];
 };
 
 // The best loose neighbor for the group to join: a loose piece outside the

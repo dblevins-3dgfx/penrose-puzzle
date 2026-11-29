@@ -29,6 +29,7 @@ import {
   trayPieces,
   type Piece,
   type TrayFilter,
+  type TraySort,
   type ViewportLayout
 } from '../jigsaw';
 import { rotateFreePlacementGroup } from '../freePlacement';
@@ -44,7 +45,7 @@ import {
 import type { JigsawSettings, PictureStyle, PuzzleSize } from '../settings';
 import { formatDebugInfo } from '../debugInfo';
 import { collectDebugEnvironment } from './collectDebugEnv';
-import { samePieceRefs, type Picture } from './jigsawDraw';
+import { samePieceRefs, samplePieceColorKeys, type Picture } from './jigsawDraw';
 import { getPicturePlugin } from '../pictures';
 import { JigsawHelp } from './JigsawHelp';
 import { JigsawSettingsDialog } from './JigsawSettingsDialog';
@@ -85,6 +86,7 @@ interface PuzzleState {
   size: PuzzleSize;
   seed: number;
   symmetric: boolean;
+  basePieceIds: number[];
   baseHomes: Piece['home'][];
   pieces: Piece[];
   selectedId: number | null;
@@ -111,6 +113,7 @@ const makePuzzleState = (
     size,
     seed,
     symmetric,
+    basePieceIds: pieces.map(p => p.id),
     baseHomes: pieces.map(p => p.home),
     pieces,
     selectedId: null,
@@ -463,6 +466,17 @@ const JigsawBoardStage = ({
   </div>
 );
 
+const useTrayColorKeys = (
+  sort: TraySort,
+  pieceIds: readonly number[],
+  homes: readonly Piece['home'][],
+  picture: Picture
+) =>
+  useMemo(
+    () => (sort === 'color' ? samplePieceColorKeys(pieceIds, homes, picture) : undefined),
+    [sort, pieceIds, homes, picture]
+  );
+
 interface JigsawProps {
   modeSwitch: ReactNode;
   active: boolean;
@@ -489,12 +503,14 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
     puzzle.seed,
     Math.max(2, Math.min(4, Math.ceil(layout.scale * cam.camera.zoom * dpr)))
   );
+  const [traySort, setTraySort] = useState<TraySort>('default');
   const [dropHighlight, setDropHighlight] = useState(false);
   const [overlay, setOverlay] = useState<'none' | 'settings' | 'help'>('none');
 
   const { placed, total } = progress(pieces);
   const solved = isSolved(pieces);
   const allPlacedUnsolved = isAllPlacedUnsolved(pieces);
+  const colorKeys = useTrayColorKeys(traySort, puzzle.basePieceIds, puzzle.baseHomes, pic.picture);
 
   const { clearCustom } = pic;
   const selectPicture = useCallback(
@@ -602,6 +618,9 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
           showOutlines={settings.showOutlines}
           filter={trayFilter}
           onFilter={session.setTrayFilter}
+          sort={traySort}
+          onSort={setTraySort}
+          colorKeys={colorKeys}
           isPortrait={isPortrait}
           dropHighlight={dropHighlight}
           onStartFromTray={handleStartFromTray}
