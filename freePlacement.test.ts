@@ -21,6 +21,7 @@ import {
   settleFreePlacementGroup,
   unplacePiece
 } from './freePlacement';
+import { lockPulseVertices } from './ui/jigsawEffects';
 
 const placeAt = (
   pieces: readonly Piece[],
@@ -478,4 +479,22 @@ test('detectCelebrations reports joinedSeams when non-neighbor loose pieces snap
   const event = detectCelebrations(prev, next, true);
   assert.equal(event.joinedSeams.length, 1);
   assert.deepEqual(event.newlyLockedIds, []);
+});
+
+test('lockPulseVertices highlights a misplaced piece at its placed spot, never at its true home', () => {
+  const pieces = newPuzzle('small', 7, true);
+  const edgeKite = pieces.find(p => isEdgePiece(p) && p.home.type === 'kite')!;
+  const otherKite = pieces.find(p => p.id !== edgeKite.id && p.home.type === 'kite')!;
+  const moved = placeAt(pieces, otherKite.id, edgeKite.home.x + 4, edgeKite.home.y - 3, edgeKite.home.rotation);
+  const settled = settleFreePlacementGroup(moved, otherKite.id);
+  const placed = settled.find(p => p.id === otherKite.id)!;
+
+  assert.equal(placed.locked, true);
+  assert.equal(isPieceAtHome(placed), false);
+
+  const pulseVerts = lockPulseVertices(placed);
+  const placedVerts = getVertices(pieceTile(placed));
+  const homeVerts = getVertices(placed.home);
+  assert.deepEqual(pulseVerts, placedVerts);
+  assert.notDeepEqual(pulseVerts, homeVerts);
 });
