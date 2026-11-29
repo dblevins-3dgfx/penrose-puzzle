@@ -29,8 +29,8 @@ export const JigsawHelp = ({ isTouchDevice, onClose }: { isTouchDevice: boolean;
           : 'Zoom with the bottom-left buttons, +/-/0 keys, or pinch on a trackpad; drag empty board space to pan'}
       </li>
       <li>
-        Settings: change Puzzle size (12, 24, or 40 pieces), toggle Show picture (faint guide in the outline), or toggle
-        Show tile outlines
+        Settings: change Puzzle size, toggle Symmetric layout or Free placement (snap to any Penrose-legal edge; tap
+        then drag a placed piece to lift it), Show picture, or Show tile outlines
       </li>
       <li>Your picture swaps in a photo from your device (it stays on your device)</li>
       <li>New puzzle starts over with a different part of the tiling</li>

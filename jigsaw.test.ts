@@ -618,11 +618,16 @@ test('interior pieces only lock when bordering a locked piece or grouped with an
   assert.equal(chained.find(p => p.id === i1.id)!.locked, true);
 });
 
-test('the puzzle is solved when every piece is locked', () => {
-  const ps = [kitePiece({ locked: true }), kitePiece({ id: 1 })];
+test('the puzzle is solved only when every piece is locked at its true home', () => {
+  const atHome = (over: Partial<Piece> = {}) => kitePiece({ x: 300, y: 300, rotation: 72, ...over });
+  const ps = [atHome({ locked: true }), atHome({ id: 1, x: 600, y: 100 })];
   assert.deepEqual(progress(ps), { placed: 1, total: 2 });
   assert.equal(isSolved(ps), false);
-  assert.equal(isSolved(ps.map(p => ({ ...p, locked: true }))), true);
+  assert.equal(
+    isSolved(ps.map(p => ({ ...p, x: p.home.x, y: p.home.y, rotation: p.home.rotation, locked: true }))),
+    true
+  );
+  assert.equal(isSolved([atHome({ locked: true }), kitePiece({ id: 1, locked: true })]), false);
   assert.equal(isSolved([]), false);
 });
 

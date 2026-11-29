@@ -685,17 +685,24 @@ export const isGroupSelected = (pieces: readonly Piece[], selectedId: number | n
 export const shouldTapRotate = (wasSelected: boolean, moveDistPx: number): boolean =>
   wasSelected && moveDistPx <= TAP_MAX_MOVE;
 
+// Rotates the loose group of piece `id` by `steps` 36° steps about that
+// piece's center without settling (shared by standard and Free Placement modes).
+export const turnGroupRaw = (pieces: readonly Piece[], id: number, steps: number): Piece[] => {
+  const pivot = pieces.find(p => p.id === id);
+  if (!pivot || pivot.locked || pivot.inTray) return [...pieces];
+  return pieces.map(p => {
+    if (p.group !== pivot.group) return p;
+    const at = turnAbout(p, pivot, steps * ROTATION_STEP);
+    return { ...p, x: at.x, y: at.y, rotation: rotateBy(p.rotation, steps) };
+  });
+};
+
 // The group of piece `id` turned `steps` 36° steps (positive = clockwise)
 // about that piece's center, then settled as if dropped.
 export const rotateGroup = (pieces: readonly Piece[], id: number, steps: number): Piece[] => {
   const pivot = pieces.find(p => p.id === id);
   if (!pivot || pivot.locked || pivot.inTray) return [...pieces];
-  const turned = pieces.map(p => {
-    if (p.group !== pivot.group) return p;
-    const at = turnAbout(p, pivot, steps * ROTATION_STEP);
-    return { ...p, x: at.x, y: at.y, rotation: rotateBy(p.rotation, steps) };
-  });
-  return settleGroup(turned, id);
+  return settleGroup(turnGroupRaw(pieces, id, steps), id);
 };
 
 // The pieces in the layers they are drawn in, bottom first: all locked
@@ -720,7 +727,17 @@ export const progress = (pieces: readonly Piece[]) => ({
   total: pieces.length
 });
 
-export const isSolved = (pieces: readonly Piece[]): boolean => pieces.length > 0 && pieces.every(p => p.locked);
+// True if `piece` sits at its true solved home position and angle.
+export const isPieceAtHome = (piece: Piece): boolean =>
+  turnOf(piece) === 0 && Math.hypot(piece.x - piece.home.x, piece.y - piece.home.y) <= 1.5;
+
+export const isSolved = (pieces: readonly Piece[]): boolean =>
+  pieces.length > 0 && pieces.every(p => p.locked && isPieceAtHome(p));
+
+// True when every piece is placed on the board yet at least one piece is not
+// at its true solved home (only reachable in Free Placement mode).
+export const isAllPlacedUnsolved = (pieces: readonly Piece[]): boolean =>
+  pieces.length > 0 && pieces.every(p => p.locked) && !isSolved(pieces);
 
 // True once the puzzle has at least one edge piece and every edge piece is locked.
 export const isBorderComplete = (pieces: readonly Piece[]): boolean => {
@@ -787,8 +804,14 @@ const findJoinedSeams = (prevById: ReadonlyMap<number, Piece>, next: readonly Pi
 };
 
 // Detects celebratory milestones between two states of the same puzzle.
-// Returns no events if the puzzle was reset or replaced.
-export const detectCelebrations = (prev: readonly Piece[], next: readonly Piece[]): CelebrationEvents => {
+// Returns no events if the puzzle was reset or replaced, or a piece was
+// unplaced. In Free Placement mode, border completion is suppressed to avoid
+// spoiling whether border pieces are in their true homes.
+export const detectCelebrations = (
+  prev: readonly Piece[],
+  next: readonly Piece[],
+  freePlacement = false
+): CelebrationEvents => {
   if (prev.length === 0 || prev.length !== next.length) return NO_CELEBRATIONS;
   const prevById = new Map<number, Piece>();
   for (const p of prev) prevById.set(p.id, p);
@@ -803,7 +826,7 @@ export const detectCelebrations = (prev: readonly Piece[], next: readonly Piece[
   if (newlyLockedIds.length === 0 && joinedSeams.length === 0) return NO_CELEBRATIONS;
 
   const puzzleSolved = !isSolved(prev) && isSolved(next);
-  const borderCompleted = !puzzleSolved && !isBorderComplete(prev) && isBorderComplete(next);
+  const borderCompleted = !freePlacement && !puzzleSolved && !isBorderComplete(prev) && isBorderComplete(next);
   return { newlyLockedIds, joinedSeams, borderCompleted, puzzleSolved };
 };
 
