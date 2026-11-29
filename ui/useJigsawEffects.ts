@@ -142,7 +142,7 @@ export const useJigsawRenderAndEffects = (
       clearToast();
     }
 
-    const events = detectCelebrations(prev.pieces, view.pieces);
+    const events = detectCelebrations(prev.pieces, view.pieces, view.settings.freePlacement);
     if (!hasCelebrationEvents(events)) return;
 
     if (view.settings.effects) {
@@ -159,7 +159,16 @@ export const useJigsawRenderAndEffects = (
       const cue = soundCueFor(events);
       if (cue) playSound(cue);
     }
-  }, [puzzleKey, view.pieces, view.settings.effects, view.settings.sound, vpWidth, vpHeight, onSolve]);
+  }, [
+    puzzleKey,
+    view.pieces,
+    view.settings.effects,
+    view.settings.sound,
+    view.settings.freePlacement,
+    vpWidth,
+    vpHeight,
+    onSolve
+  ]);
 
   // Cleanup toast timer on unmount.
   useEffect(

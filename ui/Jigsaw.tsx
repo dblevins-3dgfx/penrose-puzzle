@@ -9,6 +9,7 @@ import {
   useState,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction
 } from 'react';
 import { Sparkles } from 'lucide-react';
@@ -16,6 +17,7 @@ import type { Point } from '../rules';
 import {
   boundsOf,
   coverRect,
+  isAllPlacedUnsolved,
   isSolved,
   newPuzzleForViewport,
   orderedBorderLoops,
@@ -29,6 +31,7 @@ import {
   type TrayFilter,
   type ViewportLayout
 } from '../jigsaw';
+import { rotateFreePlacementGroup } from '../freePlacement';
 import {
   DEFAULT_CAMERA,
   easeCamera,
@@ -84,6 +87,7 @@ interface PuzzleState {
   symmetric: boolean;
   baseHomes: Piece['home'][];
   pieces: Piece[];
+  selectedId: number | null;
   homeBounds: ReturnType<typeof boundsOf>;
   borderLoops: Point[][];
   trayAll: Piece[];
@@ -109,6 +113,7 @@ const makePuzzleState = (
     symmetric,
     baseHomes: pieces.map(p => p.home),
     pieces,
+    selectedId: null,
     homeBounds: homeBoundsOf(pieces),
     borderLoops: orderedBorderLoops(pieces),
     trayAll: trayPieces(pieces, 'all'),
@@ -201,6 +206,16 @@ const BorderCompleteToast = () => (
   </div>
 );
 
+const AllPlacedNotice = () => (
+  <div
+    role="status"
+    aria-live="polite"
+    className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-slate-900/90 text-amber-200 border border-amber-400/70 shadow-lg rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap backdrop-blur-xs"
+  >
+    All pieces placed — some aren&apos;t in the right spot yet
+  </div>
+);
+
 const buildJigsawDebugInfo = (
   puzzle: PuzzleState,
   pictureLabel: string,
@@ -282,7 +297,10 @@ const useJigsawSession = (
       settings.symmetric
     )
   );
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const setSelectedId = useCallback(
+    (id: number | null) => setPuzzle(prev => (prev.selectedId === id ? prev : { ...prev, selectedId: id })),
+    []
+  );
 
   usePuzzleViewportSync(measured, vpWidth, vpHeight, setPuzzle, cam.setCamera, cam.clampToViewport);
 
@@ -291,7 +309,6 @@ const useJigsawSession = (
     (s: PuzzleSize, sym = settings.symmetric) => {
       setPuzzle(makePuzzleState(s, newSeed(), vpWidth, vpHeight, sym));
       resetZoom();
-      setSelectedId(null);
     },
     [settings.symmetric, vpWidth, vpHeight, resetZoom]
   );
@@ -311,6 +328,11 @@ const useJigsawSession = (
     if (sym !== puzzle.symmetric) startPuzzle(puzzle.size, sym);
   };
 
+  const changeFreePlacement = (fp: boolean) => {
+    patchSettings({ freePlacement: fp });
+    if (fp !== settings.freePlacement) startPuzzle(puzzle.size, settings.symmetric);
+  };
+
   const updatePieces = useCallback((fn: (ps: Piece[]) => Piece[]) => {
     setPuzzle(prev => {
       const nextPieces = fn(prev.pieces);
@@ -318,9 +340,13 @@ const useJigsawSession = (
       const nextEdges = trayPieces(nextPieces, 'edges');
       const trayAll = samePieceRefs(prev.trayAll, nextAll) ? prev.trayAll : nextAll;
       const trayEdges = samePieceRefs(prev.trayEdges, nextEdges) ? prev.trayEdges : nextEdges;
+      const prevSel = prev.selectedId !== null ? prev.pieces.find(p => p.id === prev.selectedId) : undefined;
+      const nextSel = prev.selectedId !== null ? nextPieces.find(p => p.id === prev.selectedId) : undefined;
+      const selectedId = prevSel && !prevSel.locked && nextSel?.locked ? null : prev.selectedId;
       return {
         ...prev,
         pieces: nextPieces,
+        selectedId,
         trayAll,
         trayEdges,
         trayFilter: resolveTrayFilter(nextPieces, prev.trayFilter)
@@ -330,23 +356,112 @@ const useJigsawSession = (
 
   const rotate = useCallback(
     (steps: number) => {
-      if (selectedId !== null) updatePieces(ps => rotateGroup(ps, selectedId, steps));
+      if (puzzle.selectedId === null) return;
+      const targetId = puzzle.selectedId;
+      updatePieces(ps =>
+        settings.freePlacement ? rotateFreePlacementGroup(ps, targetId, steps) : rotateGroup(ps, targetId, steps)
+      );
     },
-    [selectedId, updatePieces]
+    [puzzle.selectedId, settings.freePlacement, updatePieces]
   );
 
   return {
     puzzle,
-    selectedId,
+    selectedId: puzzle.selectedId,
     setSelectedId,
     restartPuzzle,
     setTrayFilter,
     changeSize,
     changeSymmetric,
+    changeFreePlacement,
     updatePieces,
     rotate
   };
 };
+
+interface JigsawOverlaysProps {
+  overlay: 'none' | 'settings' | 'help';
+  settings: JigsawSettings;
+  onChange: (patch: Partial<JigsawSettings>) => void;
+  onChangeSize: (s: PuzzleSize) => void;
+  onChangeSymmetric: (sym: boolean) => void;
+  onChangeFreePlacement: (fp: boolean) => void;
+  getDebugInfo: () => string;
+  onClose: () => void;
+}
+
+const JigsawOverlays = ({
+  overlay,
+  settings,
+  onChange,
+  onChangeSize,
+  onChangeSymmetric,
+  onChangeFreePlacement,
+  getDebugInfo,
+  onClose
+}: JigsawOverlaysProps) => (
+  <>
+    {overlay === 'settings' && (
+      <JigsawSettingsDialog
+        settings={settings}
+        onChange={onChange}
+        onChangeSize={onChangeSize}
+        onChangeSymmetric={onChangeSymmetric}
+        onChangeFreePlacement={onChangeFreePlacement}
+        getDebugInfo={getDebugInfo}
+        onClose={onClose}
+      />
+    )}
+    {overlay === 'help' && <JigsawHelp isTouchDevice={isTouchDevice} onClose={onClose} />}
+  </>
+);
+
+interface JigsawBoardStageProps {
+  containerRef: RefObject<HTMLDivElement | null>;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  boardHandlers: ReturnType<typeof useBoardPointers>;
+  cam: ReturnType<typeof useBoardCamera>;
+  isPortrait: boolean;
+  canRotate: boolean;
+  onRotate: (steps: number) => void;
+  borderToast: boolean;
+  allPlacedUnsolved: boolean;
+}
+
+const JigsawBoardStage = ({
+  containerRef,
+  canvasRef,
+  boardHandlers,
+  cam,
+  isPortrait,
+  canRotate,
+  onRotate,
+  borderToast,
+  allPlacedUnsolved
+}: JigsawBoardStageProps) => (
+  <div ref={containerRef} className="flex-1 min-h-0 min-w-0 relative overflow-hidden bg-white">
+    <canvas
+      ref={canvasRef}
+      onPointerDown={boardHandlers.onPointerDown}
+      onPointerMove={boardHandlers.onPointerMove}
+      onPointerUp={boardHandlers.onPointerUp}
+      onPointerCancel={boardHandlers.onPointerUp}
+      onContextMenu={boardHandlers.onContextMenu}
+      style={{ touchAction: 'none' }}
+      className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
+    />
+    <ZoomControls
+      camera={cam.camera}
+      isPortrait={isPortrait}
+      onZoomIn={cam.zoomIn}
+      onZoomOut={cam.zoomOut}
+      onReset={cam.resetZoom}
+    />
+    {canRotate && <RotateControls isPortrait={isPortrait} onRotate={onRotate} />}
+    {borderToast && <BorderCompleteToast />}
+    {!borderToast && allPlacedUnsolved && <AllPlacedNotice />}
+  </div>
+);
 
 interface JigsawProps {
   modeSwitch: ReactNode;
@@ -379,6 +494,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
 
   const { placed, total } = progress(pieces);
   const solved = isSolved(pieces);
+  const allPlacedUnsolved = isAllPlacedUnsolved(pieces);
 
   const { clearCustom } = pic;
   const selectPicture = useCallback(
@@ -390,6 +506,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   );
   const openSettings = useCallback(() => setOverlay('settings'), []);
   const openHelp = useCallback(() => setOverlay('help'), []);
+  const closeOverlay = useCallback(() => setOverlay('none'), []);
 
   const handleStartFromTray = useTrayInteraction(
     canvasRef,
@@ -398,6 +515,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
     viewport,
     cam.camera,
     isPortrait,
+    settings.freePlacement,
     session.updatePieces,
     session.setSelectedId
   );
@@ -408,6 +526,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
     layout,
     viewport,
     cam.camera,
+    settings.freePlacement,
     cam.setCamera,
     session.updatePieces,
     session.setSelectedId,
@@ -418,7 +537,6 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   useZoomKeys(cam.zoomIn, cam.zoomOut, cam.resetZoom, active);
   useWheelRotation(canvasRef, session.rotate, cam.zoomAt);
   usePreventSafariGesture(canvasRef);
-  const closeOverlay = useCallback(() => setOverlay('none'), []);
 
   const pictureRect = useMemo(
     () => computePictureRect(pic.picture, puzzle.homeBounds),
@@ -428,7 +546,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
     () => ({ pieces, picture: pic.picture, settings, selectedId, board: layout.board }),
     [pieces, pic.picture, settings, selectedId, layout.board]
   );
-  const puzzleKey = `${puzzle.seed}:${puzzle.size}:${puzzle.symmetric}`;
+  const puzzleKey = `${puzzle.seed}:${puzzle.size}:${puzzle.symmetric}:${settings.freePlacement}`;
   const { borderToast } = useJigsawRenderAndEffects(
     canvasRef,
     view,
@@ -463,27 +581,17 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
       />
 
       <div className={`flex-1 min-h-0 flex ${isPortrait ? 'flex-col' : 'flex-row'}`}>
-        <div ref={containerRef} className="flex-1 min-h-0 min-w-0 relative overflow-hidden bg-white">
-          <canvas
-            ref={canvasRef}
-            onPointerDown={boardHandlers.onPointerDown}
-            onPointerMove={boardHandlers.onPointerMove}
-            onPointerUp={boardHandlers.onPointerUp}
-            onPointerCancel={boardHandlers.onPointerUp}
-            onContextMenu={boardHandlers.onContextMenu}
-            style={{ touchAction: 'none' }}
-            className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
-          />
-          <ZoomControls
-            camera={cam.camera}
-            isPortrait={isPortrait}
-            onZoomIn={cam.zoomIn}
-            onZoomOut={cam.zoomOut}
-            onReset={cam.resetZoom}
-          />
-          {canRotate && <RotateControls isPortrait={isPortrait} onRotate={session.rotate} />}
-          {borderToast && <BorderCompleteToast />}
-        </div>
+        <JigsawBoardStage
+          containerRef={containerRef}
+          canvasRef={canvasRef}
+          boardHandlers={boardHandlers}
+          cam={cam}
+          isPortrait={isPortrait}
+          canRotate={canRotate}
+          onRotate={session.rotate}
+          borderToast={borderToast}
+          allPlacedUnsolved={allPlacedUnsolved}
+        />
 
         <JigsawTray
           trayRef={trayRef}
@@ -500,20 +608,18 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
         />
       </div>
 
-      {overlay === 'settings' && (
-        <JigsawSettingsDialog
-          settings={settings}
-          onChange={patchSettings}
-          onChangeSize={session.changeSize}
-          onChangeSymmetric={session.changeSymmetric}
-          getDebugInfo={() =>
-            buildJigsawDebugInfo(puzzle, pictureLabel, settings, cam.camera, trayFilter, viewport, isPortrait, dpr)
-          }
-          onClose={closeOverlay}
-        />
-      )}
-
-      {overlay === 'help' && <JigsawHelp isTouchDevice={isTouchDevice} onClose={closeOverlay} />}
+      <JigsawOverlays
+        overlay={overlay}
+        settings={settings}
+        onChange={patchSettings}
+        onChangeSize={session.changeSize}
+        onChangeSymmetric={session.changeSymmetric}
+        onChangeFreePlacement={session.changeFreePlacement}
+        getDebugInfo={() =>
+          buildJigsawDebugInfo(puzzle, pictureLabel, settings, cam.camera, trayFilter, viewport, isPortrait, dpr)
+        }
+        onClose={closeOverlay}
+      />
     </div>
   );
 };

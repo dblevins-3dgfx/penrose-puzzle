@@ -72,6 +72,8 @@ export interface JigsawSettings extends SharedSettings {
   size: PuzzleSize;
   // Prefer symmetric (5-fold mandala or bilateral mirror) puzzle layouts
   symmetric: boolean;
+  // Free placement mode: snap to any Penrose-legal edge inside the outline and allow unplacing placed pieces
+  freePlacement: boolean;
 }
 
 export interface AppSettings extends JigsawSettings, SandboxSettings {}
@@ -82,6 +84,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   picture: DEFAULT_PICTURE_STYLE,
   size: 'medium',
   symmetric: true,
+  freePlacement: false,
   effects: true,
   sound: false,
   vertexDots: DEFAULT_SANDBOX_INDICATORS.vertexDots,
@@ -101,7 +104,7 @@ const isPuzzleSize = (value: unknown): value is PuzzleSize =>
   typeof value === 'string' && Object.prototype.hasOwnProperty.call(PIECE_COUNTS, value);
 
 type BooleanSettingKey =
-  'showPicture' | 'showOutlines' | 'symmetric' | 'effects' | 'sound' | 'vertexDots' | 'matchingArcs';
+  'showPicture' | 'showOutlines' | 'symmetric' | 'freePlacement' | 'effects' | 'sound' | 'vertexDots' | 'matchingArcs';
 
 // Settings read back from storage. Anything missing, unreadable or of the
 // wrong type falls back to its default, field by field, and unknown fields
@@ -122,6 +125,7 @@ export const parseSettings = (raw: string | null): AppSettings => {
     picture: isPictureStyle(fields.picture) ? fields.picture : DEFAULT_SETTINGS.picture,
     size: isPuzzleSize(fields.size) ? fields.size : DEFAULT_SETTINGS.size,
     symmetric: flag('symmetric'),
+    freePlacement: flag('freePlacement'),
     effects: flag('effects'),
     sound: flag('sound'),
     vertexDots: flag('vertexDots'),

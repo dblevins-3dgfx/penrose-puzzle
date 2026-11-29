@@ -10,13 +10,14 @@ import {
   stepPuzzleSize
 } from './settings';
 
-test('by default the picture is hidden, tile outlines, symmetric layout, effects, and vertex dots are on, picture is subdivided, size is medium, and sound and matching arcs are off', () => {
+test('by default the picture is hidden, tile outlines, symmetric layout, effects, and vertex dots are on, picture is subdivided, size is medium, and free placement, sound, and matching arcs are off', () => {
   assert.deepEqual(DEFAULT_SETTINGS, {
     showPicture: false,
     showOutlines: true,
     picture: 'subdivided',
     size: 'medium',
     symmetric: true,
+    freePlacement: false,
     effects: true,
     sound: false,
     vertexDots: true,
@@ -33,6 +34,7 @@ test('saved settings are read back as they were saved', () => {
       picture: 'matching' as const,
       size: 'small' as const,
       symmetric: true,
+      freePlacement: true,
       effects: false,
       sound: true,
       vertexDots: false,
@@ -44,6 +46,7 @@ test('saved settings are read back as they were saved', () => {
       picture: 'independent' as const,
       size: 'large' as const,
       symmetric: false,
+      freePlacement: false,
       effects: true,
       sound: false,
       vertexDots: true,
@@ -55,6 +58,7 @@ test('saved settings are read back as they were saved', () => {
       picture: 'sunset' as const,
       size: 'xl' as const,
       symmetric: true,
+      freePlacement: true,
       effects: false,
       sound: false,
       vertexDots: false,
@@ -98,6 +102,7 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
     picture: 'subdivided',
     size: 'medium',
     symmetric: true,
+    freePlacement: false,
     effects: true,
     sound: false,
     vertexDots: true,
@@ -105,7 +110,7 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
   });
   assert.deepEqual(
     parseSettings(
-      '{"showPicture": "yes", "showOutlines": false, "picture": "sunset", "size": "large", "symmetric": false, "effects": false, "sound": true, "vertexDots": false, "matchingArcs": true}'
+      '{"showPicture": "yes", "showOutlines": false, "picture": "sunset", "size": "large", "symmetric": false, "freePlacement": true, "effects": false, "sound": true, "vertexDots": false, "matchingArcs": true}'
     ),
     {
       showPicture: false,
@@ -113,6 +118,7 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
       picture: 'sunset',
       size: 'large',
       symmetric: false,
+      freePlacement: true,
       effects: false,
       sound: true,
       vertexDots: false,
@@ -121,7 +127,7 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
   );
   assert.deepEqual(
     parseSettings(
-      '{"showOutlines": 0, "picture": "bogus", "size": "huge", "symmetric": "yes", "effects": "none", "sound": "loud", "vertexDots": "off", "matchingArcs": 1, "volume": 11}'
+      '{"showOutlines": 0, "picture": "bogus", "size": "huge", "symmetric": "yes", "freePlacement": "always", "effects": "none", "sound": "loud", "vertexDots": "off", "matchingArcs": 1, "volume": 11}'
     ),
     DEFAULT_SETTINGS
   );

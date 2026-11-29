@@ -44,11 +44,31 @@ const drawFrame = (ctx: CanvasRenderingContext2D, homes: Tile[], showOutlines: b
   ctx.restore();
 };
 
+const transformKey = (p: Piece): string => {
+  const { angle, to, from } = pieceTransform(p);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const tx = to.x - (from.x * cos - from.y * sin);
+  const ty = to.y - (from.x * sin + from.y * cos);
+  return `${Math.round((angle * 180) / Math.PI)}:${Math.round(tx * 2)}:${Math.round(ty * 2)}`;
+};
+
+const groupByTransform = (layer: Piece[]): Piece[][] => {
+  if (layer.length <= 1) return [layer];
+  const groups = new Map<string, Piece[]>();
+  for (const p of layer) {
+    const k = transformKey(p);
+    const list = groups.get(k);
+    if (list) list.push(p);
+    else groups.set(k, [p]);
+  }
+  return [...groups.values()];
+};
+
 // One layer (see drawLayers): the pieces' part of the picture, moved and
-// turned to where they are now, clipped to all their outlines at once so
-// no seams show between them. Every piece in a layer shares one transform:
-// locked pieces are all at home, and a group moves rigidly.
-// Loose pieces cast a soft shadow.
+// turned to where they are now, clipped together per shared rigid transform so
+// true neighbors never show seams while misplaced pieces in Free Placement
+// still carry their own artwork crop. Loose pieces cast a unified soft shadow.
 const drawLayer = (
   ctx: CanvasRenderingContext2D,
   layer: Piece[],
@@ -66,16 +86,18 @@ const drawLayer = (
     ctx.restore();
   }
 
-  const { angle, to, from } = pieceTransform(layer[0]);
-  ctx.save();
-  ctx.translate(to.x, to.y);
-  ctx.rotate(angle);
-  ctx.translate(-from.x, -from.y);
-  ctx.beginPath();
-  layer.forEach(p => tracePolygon(ctx, getVertices(p.home)));
-  ctx.clip();
-  ctx.drawImage(picture.image, rect.x, rect.y, rect.w, rect.h);
-  ctx.restore();
+  for (const sub of groupByTransform(layer)) {
+    const { angle, to, from } = pieceTransform(sub[0]);
+    ctx.save();
+    ctx.translate(to.x, to.y);
+    ctx.rotate(angle);
+    ctx.translate(-from.x, -from.y);
+    ctx.beginPath();
+    sub.forEach(p => tracePolygon(ctx, getVertices(p.home)));
+    ctx.clip();
+    ctx.drawImage(picture.image, rect.x, rect.y, rect.w, rect.h);
+    ctx.restore();
+  }
 };
 
 // A piece's outline: dark (faint once locked) when outlines are on; the
@@ -192,7 +214,8 @@ export const drawJigsawStaticLayer = (
 };
 
 // Draws only the loose on-board groups (and their selection outlines / gold
-// borders) on top of the static layer.
+// borders) on top of the static layer, plus a selection ring on a tapped
+// placed piece in Free Placement mode.
 export const drawJigsawLooseLayers = (
   ctx: CanvasRenderingContext2D,
   { pieces, picture, settings, selectedId }: JigsawView,
@@ -200,8 +223,12 @@ export const drawJigsawLooseLayers = (
 ) => {
   if (pieces.length === 0) return;
   const rect = resolvePictureRect(pieces, picture, pictureRect);
-  // The selected piece's whole group is outlined in blue
-  const selectedGroup = pieces.find(p => p.id === selectedId)?.group;
+  const selected = pieces.find(p => p.id === selectedId);
+  if (selected?.locked) {
+    drawOutline(ctx, selected, true, settings.showOutlines);
+  }
+  // The selected loose piece's whole group is outlined in blue
+  const selectedGroup = selected && !selected.locked ? selected.group : undefined;
   for (const layer of drawLayers(pieces)) {
     if (layer[0].locked) continue;
     drawLayer(ctx, layer, picture, rect);

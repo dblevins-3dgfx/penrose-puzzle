@@ -78,7 +78,7 @@ export const formatDebugInfo = (snapshot: DebugSnapshot): string => {
       `camera: zoom=${round(camera.zoom)}, pan=(${round(camera.panX, 1)}, ${round(camera.panY, 1)}), layoutScale=${round(snapshot.layoutScale, 3)}`,
       `puzzle: size=${snapshot.size}, seed=${snapshot.seed}, picture=${snapshot.picture}`,
       `progress: ${snapshot.placed}/${snapshot.total} (solved=${snapshot.solved}), tray=${snapshot.trayAll} all / ${snapshot.trayEdges} edges (filter=${snapshot.trayFilter})`,
-      `settings: showPicture=${s.showPicture}, showOutlines=${s.showOutlines}, symmetric=${s.symmetric}, effects=${s.effects}, sound=${s.sound}`
+      `settings: showPicture=${s.showPicture}, showOutlines=${s.showOutlines}, symmetric=${s.symmetric}, freePlacement=${s.freePlacement}, effects=${s.effects}, sound=${s.sound}`
     );
   } else {
     const s = snapshot.settings;

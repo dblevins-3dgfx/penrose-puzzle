@@ -12,6 +12,7 @@ interface Props {
   onChange: (patch: Partial<JigsawSettings>) => void;
   onChangeSize: (size: PuzzleSize) => void;
   onChangeSymmetric: (symmetric: boolean) => void;
+  onChangeFreePlacement: (freePlacement: boolean) => void;
   getDebugInfo: () => string;
   onClose: () => void;
 }
@@ -55,6 +56,7 @@ export const JigsawSettingsDialog = ({
   onChange,
   onChangeSize,
   onChangeSymmetric,
+  onChangeFreePlacement,
   getDebugInfo,
   onClose
 }: Props) => (
@@ -122,6 +124,22 @@ export const JigsawSettingsDialog = ({
             role="switch"
             checked={settings.symmetric}
             onChange={e => onChangeSymmetric(e.target.checked)}
+            className={toggleClass}
+          />
+        </label>
+
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <span>
+            <span className="block text-white font-semibold">Free placement</span>
+            <span className="block text-slate-400 text-sm">
+              Starts a new puzzle where pieces snap to any Penrose-legal edge; tap then drag a placed piece to lift it
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={settings.freePlacement}
+            onChange={e => onChangeFreePlacement(e.target.checked)}
             className={toggleClass}
           />
         </label>

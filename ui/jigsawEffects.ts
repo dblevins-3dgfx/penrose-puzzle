@@ -4,7 +4,7 @@
 // 2. Outer border completed: golden light wave chasing around the outer perimeter.
 // 3. Puzzle finished: glossy sheen sweep across the completed picture + Penrose
 //    kite-and-dart confetti burst in the stained-glass palette.
-import { getVertices, type BoardSize, type Point, type TileType } from '../rules';
+import { centroidOf, getVertices, type BoardSize, type Point, type TileType } from '../rules';
 import { boundsOf, pieceTile, type CelebrationEvents, type JoinedSeam, type Piece } from '../jigsaw';
 
 export const SNAP_DURATION_MS = 420;
@@ -155,6 +155,11 @@ const drawSparkle = (ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.restore();
 };
 
+// Vertices for a piece's lock-pulse highlight: always uses the piece's actual
+// placed position (`pieceTile`) rather than `p.home` so Free Placement never
+// spoils a misplaced piece's true home slot.
+export const lockPulseVertices = (piece: Piece): Point[] => getVertices(pieceTile(piece));
+
 const drawLockPulse = (
   ctx: CanvasRenderingContext2D,
   byId: Map<number, Piece>,
@@ -170,9 +175,10 @@ const drawLockPulse = (
   const locked = effect.pieceIds.map(id => byId.get(id)).filter((p): p is Piece => !!p && p.locked);
   if (locked.length === 0) return;
 
+  const polys = locked.map(lockPulseVertices);
   ctx.save();
   ctx.beginPath();
-  for (const p of locked) tracePoints(ctx, getVertices(p.home));
+  for (const verts of polys) tracePoints(ctx, verts);
   ctx.fillStyle = `rgba(254, 240, 138, ${(0.34 * fade).toFixed(3)})`;
   ctx.fill();
 
@@ -186,11 +192,11 @@ const drawLockPulse = (
 
   if (reducedMotion) return;
   const sparkColor = `rgba(254, 249, 195, ${(0.95 * fade).toFixed(3)})`;
-  for (const p of locked) {
-    const verts = getVertices(p.home);
+  for (const verts of polys) {
+    const center = centroidOf(verts);
     for (const v of verts) {
-      const dx = v.x - p.home.x;
-      const dy = v.y - p.home.y;
+      const dx = v.x - center.x;
+      const dy = v.y - center.y;
       const len = Math.hypot(dx, dy) || 1;
       const push = 13 * easeOut;
       drawSparkle(ctx, v.x + (dx / len) * push, v.y + (dy / len) * push, 4.6 * fade, sparkColor);
