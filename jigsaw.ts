@@ -8,6 +8,7 @@
 
 import {
   DEFAULT_BOARD,
+  EDGE_LENGTHS,
   ROTATION_STEP,
   TILE_SIZE,
   rotateBy,
@@ -381,7 +382,7 @@ export const newPuzzle = (size: PuzzleSize, seed: number, symmetric = true): Pie
 };
 
 // A new puzzle sized and centered for the given CSS pixel viewport, with all
-// pieces starting in the scrollable piece tray in shuffled order at random angles.
+// pieces starting in the scrollable piece tray in shuffled order.
 export const newPuzzleForViewport = (
   size: PuzzleSize,
   seed: number,
@@ -401,7 +402,7 @@ export const newPuzzleForViewport = (
     home,
     x: layout.frameCenter.x,
     y: layout.frameCenter.y,
-    rotation: Math.floor(random() * 10) * ROTATION_STEP,
+    rotation: TRAY_SPAWN_ROTATION,
     locked: false,
     inTray: true,
     group: id,
@@ -550,10 +551,48 @@ export const repositionForViewport = (
 // Piece tray
 // ---------------------------------------------------------------------
 
+// Every tray thumbnail renders with its 72° apex pointing straight upward (90°).
+// On the board, pieces must sit at a multiple of 36°, so lifting a piece from
+// the tray spawns it at 72° (18° from upright) to avoid a jarring flip while
+// keeping every home angle reachable in 36° steps.
+export const TRAY_THUMB_ROTATION = 90;
+export const TRAY_SPAWN_ROTATION = 72;
+
 export type TrayFilter = 'all' | 'edges';
+
+export interface TraySections {
+  kites: Piece[];
+  darts: Piece[];
+}
 
 export const trayPieces = (pieces: readonly Piece[], filter: TrayFilter = 'all'): Piece[] =>
   pieces.filter(p => p.inTray && !p.locked && (filter === 'all' || isEdgePiece(p)));
+
+// Compares two pieces by their outer-border signature so tray sections order
+// strictly by total border length (long = L, short = L / phi):
+//   2L+1S > 1L+2S > 2L > 1L+1S > 2S > 1L > 1S > interior
+// Ties with the same length mix (for example left-long vs right-long) are
+// grouped by edge bitmask so matching border silhouettes sit together while
+// preserving shuffled order within each silhouette.
+export const compareBorderSignature = (a: Piece, b: Piece): number => {
+  const countDiff = b.border.length - a.border.length;
+  if (countDiff !== 0) return countDiff;
+  const longCount = (p: Piece) => p.border.filter(k => EDGE_LENGTHS[k] === 'long').length;
+  const longDiff = longCount(b) - longCount(a);
+  if (longDiff !== 0) return longDiff;
+  const mask = (p: Piece) => p.border.reduce((m, k) => m | (1 << k), 0);
+  return mask(a) - mask(b);
+};
+
+// Partitions visible tray pieces into Kites and Darts sections, ordered by
+// border signature (count, long edges before short, then matching silhouette).
+export const organizeTrayPieces = (pieces: readonly Piece[], filter: TrayFilter): TraySections => {
+  const visible = trayPieces(pieces, filter);
+  return {
+    kites: visible.filter(p => p.home.type === 'kite').sort(compareBorderSignature),
+    darts: visible.filter(p => p.home.type === 'dart').sort(compareBorderSignature)
+  };
+};
 
 // Automatically switches the tray filter from 'edges' back to 'all' once no
 // edge pieces remain in the tray.
@@ -603,11 +642,12 @@ export const canReturnToTray = (pieces: readonly Piece[], id: number): boolean =
   return pieces.filter(p => p.group === piece.group).length === 1;
 };
 
-// Returns a single ungrouped loose piece to the top of the tray.
+// Returns a single ungrouped loose piece back to the tray with its spawn
+// rotation reset to near-upright (preserving border-count sorting in the tray).
 export const returnToTray = (pieces: readonly Piece[], id: number): Piece[] => {
   if (!canReturnToTray(pieces, id)) return [...pieces];
   const piece = pieces.find(p => p.id === id)!;
-  return [{ ...piece, inTray: true }, ...pieces.filter(p => p.id !== id)];
+  return [{ ...piece, inTray: true, rotation: TRAY_SPAWN_ROTATION }, ...pieces.filter(p => p.id !== id)];
 };
 
 // The best loose neighbor for the group to join: a loose piece outside the

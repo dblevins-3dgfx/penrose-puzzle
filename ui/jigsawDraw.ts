@@ -2,7 +2,7 @@
 // from jigsaw.ts; this only paints it.
 import { DEFAULT_BOARD, getVertices, type BoardSize, type Point, type Tile } from '../rules';
 import type { JigsawSettings } from '../settings';
-import { boundsOf, coverRect, drawLayers, pieceTile, pieceTransform, type Piece } from '../jigsaw';
+import { TRAY_THUMB_ROTATION, boundsOf, coverRect, drawLayers, pieceTile, pieceTransform, type Piece } from '../jigsaw';
 import type { Picture } from '../pictures/types';
 
 export type { Picture };
@@ -248,9 +248,19 @@ export const drawJigsaw = (ctx: CanvasRenderingContext2D, view: JigsawView) => {
   drawJigsawLooseLayers(ctx, view, rect);
 };
 
-// Draws a single tray piece thumbnail centered inside a square `size x size`
-// canvas, showing its picture crop at its current rotation and any gold outer
-// border edges.
+const uprightMidY = (type: Tile['type']): number => {
+  const ys = getVertices({ type, x: 0, y: 0, rotation: TRAY_THUMB_ROTATION }).map(v => v.y);
+  return (Math.min(...ys) + Math.max(...ys)) / 2;
+};
+
+const UPRIGHT_MID_Y: Record<Tile['type'], number> = {
+  kite: uprightMidY('kite'),
+  dart: uprightMidY('dart')
+};
+
+// Draws a single tray piece thumbnail pointing straight upward (`90°`), centered
+// inside a square `size x size` canvas, showing its picture crop and any gold
+// outer border edges.
 export const drawPieceThumb = (
   ctx: CanvasRenderingContext2D,
   piece: Piece,
@@ -260,15 +270,22 @@ export const drawPieceThumb = (
   showOutlines: boolean
 ) => {
   ctx.clearRect(0, 0, size, size);
-  const scale = size / 108;
-  const centered: Piece = { ...piece, x: 0, y: 0, locked: false };
-  const { angle, from } = pieceTransform(centered);
+  const scale = size / 92;
+  const upright: Piece = {
+    ...piece,
+    x: 0,
+    y: -UPRIGHT_MID_Y[piece.home.type],
+    rotation: TRAY_THUMB_ROTATION,
+    locked: false
+  };
+  const { angle, to, from } = pieceTransform(upright);
 
   ctx.save();
   ctx.translate(size / 2, size / 2);
   ctx.scale(scale, scale);
 
   ctx.save();
+  ctx.translate(to.x, to.y);
   ctx.rotate(angle);
   ctx.translate(-from.x, -from.y);
   ctx.beginPath();
@@ -279,11 +296,11 @@ export const drawPieceThumb = (
 
   if (showOutlines) {
     ctx.beginPath();
-    tracePolygon(ctx, getVertices(pieceTile(centered)));
+    tracePolygon(ctx, getVertices(pieceTile(upright)));
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
-  drawBorder(ctx, centered);
+  drawBorder(ctx, upright);
   ctx.restore();
 };
