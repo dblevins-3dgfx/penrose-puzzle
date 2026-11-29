@@ -12,8 +12,8 @@ export const JigsawHelp = ({ isTouchDevice, onClose }: { isTouchDevice: boolean;
       </li>
       <li>Pieces with a dark-and-gold edge are edge pieces: that edge is part of the puzzle's outer border</li>
       <li>
-        Drag a piece to move it; it locks in when you drop it in its own place at the right angle, or drop a single
-        loose piece back on the tray to put it away
+        Drag a piece to move it; edge pieces lock in at their place on the border, and interior pieces lock in once
+        placed next to an already-locked piece (or drop a single loose piece back on the tray to put it away)
       </li>
       <li>
         Drop a piece next to one it borders in the picture, at the same angle, and they snap together and move as one

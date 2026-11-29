@@ -610,15 +610,15 @@ export const returnToTray = (pieces: readonly Piece[], id: number): Piece[] => {
   return [{ ...piece, inTray: true }, ...pieces.filter(p => p.id !== id)];
 };
 
-// The best neighbor for the group to join: a piece outside the group,
-// bordering one of its pieces in the solved puzzle, turned the same way,
+// The best loose neighbor for the group to join: a loose piece outside the
+// group, bordering one of its pieces in the solved puzzle, turned the same way,
 // with that piece within LOCK_RADIUS of where it would sit against it.
 // Returns the move that puts it there, or null.
 const nearestJoin = (pieces: readonly Piece[], group: number) => {
   let best: { dx: number; dy: number; dist: number; other: Piece } | null = null;
   for (const m of pieces.filter(p => p.group === group && !p.inTray)) {
     for (const n of pieces) {
-      if (n.inTray || n.group === group || turnOf(n) !== turnOf(m) || !neighbors(m, n)) continue;
+      if (n.inTray || n.locked || n.group === group || turnOf(n) !== turnOf(m) || !neighbors(m, n)) continue;
       const at = placeBeside(n, m);
       const dist = Math.hypot(at.x - m.x, at.y - m.y);
       if (dist <= LOCK_RADIUS && (!best || dist < best.dist)) best = { dx: at.x - m.x, dy: at.y - m.y, dist, other: n };
@@ -627,25 +627,36 @@ const nearestJoin = (pieces: readonly Piece[], group: number) => {
   return best;
 };
 
+// True if a loose group is anchored to the board and allowed to lock into its
+// home: at least one member either lies on the puzzle's outer border or shares
+// a full edge with an already-locked piece.
+export const canLockGroup = (pieces: readonly Piece[], group: number): boolean => {
+  const members = pieces.filter(p => p.group === group && !p.inTray && !p.locked);
+  if (members.length === 0) return false;
+  if (members.some(isEdgePiece)) return true;
+  const locked = pieces.filter(p => p.locked);
+  return members.some(m => locked.some(l => neighbors(m, l)));
+};
+
 const lockGroup = (pieces: readonly Piece[], group: number): Piece[] =>
   pieces.map(p =>
     p.group === group ? { ...p, x: p.home.x, y: p.home.y, rotation: p.home.rotation, locked: true, inTray: false } : p
   );
 
 // A group just dropped or turned: locks into place if it is at its home
-// angle near its home (the whole group locks), and otherwise snaps against
-// the nearest matching neighbor (see nearestJoin) and joins its group.
-// Repeats until nothing more snaps, since a snap can bring another
-// neighbor into reach. (Snapping against a locked piece needs no rule of
-// its own: a locked piece is at home, so a group close enough to snap
-// against it is close enough to its own home and locks in first.)
+// angle near its home AND anchored to the outer border or an already-locked
+// neighbor (`canLockGroup`), locking the whole group; otherwise snaps against
+// the nearest matching loose neighbor (see nearestJoin) and joins its group.
+// Repeats until nothing more snaps, since a snap can bring another neighbor
+// into reach or merge with an anchored group at home so the combined group
+// locks on the next round.
 export const settleGroup = (pieces: readonly Piece[], id: number): Piece[] => {
   let current = [...pieces];
   for (let round = 0; round < current.length; round++) {
     const group = groupOf(current, id);
     const members = current.filter(p => p.group === group && !p.inTray);
     if (members.length === 0 || members.some(p => p.locked)) return current;
-    if (dropPiece(members[0]).locked) return lockGroup(current, group);
+    if (dropPiece(members[0]).locked && canLockGroup(current, group)) return lockGroup(current, group);
 
     const join = nearestJoin(current, group);
     if (!join) return current;
