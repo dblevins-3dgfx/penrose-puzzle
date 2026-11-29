@@ -1,18 +1,8 @@
 // Canvas drawing for the jigsaw (spec 9). Where everything goes comes
 // from jigsaw.ts; this only paints it.
-import { DEFAULT_BOARD, getVertices, toTriangles, type BoardSize, type Point, type Tile } from '../rules';
+import { DEFAULT_BOARD, getVertices, type BoardSize, type Point, type Tile } from '../rules';
 import type { JigsawSettings } from '../settings';
-import {
-  TRAY_THUMB_ROTATION,
-  accumulateColorKey,
-  boundsOf,
-  coverRect,
-  drawLayers,
-  pieceTile,
-  pieceTransform,
-  type Piece,
-  type PieceColorKey
-} from '../jigsaw';
+import { TRAY_THUMB_ROTATION, boundsOf, coverRect, drawLayers, pieceTile, pieceTransform, type Piece } from '../jigsaw';
 import type { Picture } from '../pictures/types';
 
 export type { Picture };
@@ -313,55 +303,4 @@ export const drawPieceThumb = (
   }
   drawBorder(ctx, upright);
   ctx.restore();
-};
-
-const SAMPLE_DIM = 180;
-const BARY_STEPS = 4;
-
-// Samples dominant artwork hue & luminance for every piece in `homes` by
-// rasterizing `picture.image` once onto a compact offscreen canvas and reading
-// a uniform barycentric grid inside each tile's two triangles.
-export const samplePieceColorKeys = (
-  pieceIds: readonly number[],
-  homes: readonly Tile[],
-  picture: Picture
-): Map<number, PieceColorKey> => {
-  const result = new Map<number, PieceColorKey>();
-  if (homes.length === 0 || typeof document === 'undefined') return result;
-  const box = boundsOf(homes);
-  if (box.w <= 0 || box.h <= 0) return result;
-  const rect = coverRect(picture.width, picture.height, box);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = SAMPLE_DIM;
-  canvas.height = SAMPLE_DIM;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return result;
-  ctx.drawImage(picture.image, 0, 0, SAMPLE_DIM, SAMPLE_DIM);
-  const data = ctx.getImageData(0, 0, SAMPLE_DIM, SAMPLE_DIM).data;
-
-  const sampleAt = (wx: number, wy: number) => {
-    const u = Math.max(0, Math.min(1, (wx - rect.x) / rect.w));
-    const v = Math.max(0, Math.min(1, (wy - rect.y) / rect.h));
-    const px = Math.min(SAMPLE_DIM - 1, Math.floor(u * SAMPLE_DIM));
-    const py = Math.min(SAMPLE_DIM - 1, Math.floor(v * SAMPLE_DIM));
-    const idx = (py * SAMPLE_DIM + px) * 4;
-    return { r: data[idx], g: data[idx + 1], b: data[idx + 2] };
-  };
-
-  for (let i = 0; i < homes.length; i++) {
-    const samples: { r: number; g: number; b: number }[] = [];
-    for (const [a, b, c] of toTriangles(getVertices(homes[i]))) {
-      for (let r = 0; r < BARY_STEPS; r++) {
-        for (let s = 0; s < BARY_STEPS - r; s++) {
-          const u = (r + 1 / 3) / BARY_STEPS;
-          const v = (s + 1 / 3) / BARY_STEPS;
-          const w = 1 - u - v;
-          samples.push(sampleAt(a.x * u + b.x * v + c.x * w, a.y * u + b.y * v + c.y * w));
-        }
-      }
-    }
-    result.set(pieceIds[i], accumulateColorKey(samples));
-  }
-  return result;
 };

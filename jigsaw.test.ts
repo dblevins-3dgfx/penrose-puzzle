@@ -22,7 +22,6 @@ import {
   LOCK_RADIUS,
   TRAY_SPAWN_ROTATION,
   TRAY_THUMB_ROTATION,
-  accumulateColorKey,
   borderEdges,
   boundsOf,
   bringToFront,
@@ -31,7 +30,6 @@ import {
   choosePieces,
   chooseSymmetricPieces,
   clampLoosePieces,
-  compareColorKeys,
   computeViewportLayout,
   coverRect,
   detectCelebrations,
@@ -52,7 +50,6 @@ import {
   repositionForViewport,
   resolveTrayFilter,
   returnToTray,
-  rgbToColorKey,
   rotateGroup,
   settleGroup,
   shouldTapRotate,
@@ -69,8 +66,7 @@ import {
   solvedTiling,
   soundCueFor,
   transformPoint,
-  type Piece,
-  type PieceColorKey
+  type Piece
 } from './jigsaw';
 
 const dist = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y);
@@ -1234,7 +1230,7 @@ test('moveGroup and bringToFront preserve locked and tray piece object reference
 
 // ---------------------------------------------------------------------
 // Tray organization (#93): upward orientation, shape sections, corners
-// first, dominant-color sorting, and returned-piece pinning
+// first (preserved when pieces return to the tray)
 // ---------------------------------------------------------------------
 
 test('TRAY_THUMB_ROTATION points both Kite and Dart 72° apexes straight upward and TRAY_SPAWN_ROTATION is a valid 36° step', () => {
@@ -1255,7 +1251,7 @@ test('organizeTrayPieces partitions Kites and Darts and puts multi-border corner
   const { pieces } = newPuzzleForViewport('large', 21, { width: 1200, height: 800 });
 
   for (const filter of ['all', 'edges'] as const) {
-    const { kites, darts } = organizeTrayPieces(pieces, filter, 'default');
+    const { kites, darts } = organizeTrayPieces(pieces, filter);
     const expected = trayPieces(pieces, filter);
     assert.equal(kites.length + darts.length, expected.length);
     assert.ok(kites.every(p => p.home.type === 'kite'));
@@ -1272,67 +1268,18 @@ test('organizeTrayPieces partitions Kites and Darts and puts multi-border corner
   }
 });
 
-test('returnToTray pins returned pieces to the top of their own shape section (most recent first) even in Color sort', () => {
+test('returning an interior piece to the tray preserves border-count ordering in its shape section', () => {
   const { pieces, layout } = newPuzzleForViewport('medium', 15, { width: 1200, height: 800 });
-  // Pick two interior (0-border) kites so they would normally sort at the bottom
-  const interiorKites = pieces.filter(p => p.home.type === 'kite' && p.border.length === 0);
-  assert.ok(interiorKites.length >= 2, 'medium puzzle should have at least two interior kites');
-  const [first, second] = interiorKites;
+  const interiorKite = pieces.find(p => p.home.type === 'kite' && p.border.length === 0)!;
+  assert.ok(interiorKite, 'medium puzzle should have an interior kite');
 
-  let state = takeFromTray(pieces, first.id, { x: 200, y: 200 }, layout.board);
-  state = takeFromTray(state, second.id, { x: 260, y: 200 }, layout.board);
-  state = returnToTray(state, first.id);
-  state = returnToTray(state, second.id);
+  let state = takeFromTray(pieces, interiorKite.id, { x: 200, y: 200 }, layout.board);
+  state = returnToTray(state, interiorKite.id);
 
-  // Returned pieces are pinned above 2-edge/1-edge kites, most recently returned first
-  const defaultSec = organizeTrayPieces(state, 'all', 'default');
-  assert.equal(defaultSec.kites[0].id, second.id);
-  assert.equal(defaultSec.kites[1].id, first.id);
-  assert.equal(defaultSec.kites[0].rotation, TRAY_SPAWN_ROTATION);
-
-  // Even under Color sort, returned pieces remain pinned at the top of Kites
-  const colorKeys = new Map<number, PieceColorKey>(
-    state.map((p, idx) => [p.id, rgbToColorKey((idx * 37) % 256, (idx * 73) % 256, (idx * 113) % 256)])
-  );
-  const colorSec = organizeTrayPieces(state, 'all', 'color', colorKeys);
-  assert.equal(colorSec.kites[0].id, second.id);
-  assert.equal(colorSec.kites[1].id, first.id);
-
-  // Taking a returned piece back out clears its returned marker
-  const retaken = takeFromTray(state, second.id, { x: 300, y: 250 }, layout.board);
-  assert.equal(retaken.find(p => p.id === second.id)!.returned, undefined);
-  assert.equal(organizeTrayPieces(retaken, 'all', 'default').kites[0].id, first.id);
-});
-
-test('accumulateColorKey weights chroma so Penrose arc colors dominate dark slate, and Color sort clusters by hue', () => {
-  // 80% dark slate + 20% vivid cyan arc vs 80% dark slate + 20% vivid amber arc
-  const slate = { r: 30, g: 41, b: 59 };
-  const cyanArc = { r: 34, g: 211, b: 238 };
-  const amberArc = { r: 245, g: 158, b: 11 };
-  const cyanTile = accumulateColorKey([...Array(8).fill(slate), cyanArc, cyanArc]);
-  const amberTile = accumulateColorKey([...Array(8).fill(slate), amberArc, amberArc]);
-  const pureSlate = accumulateColorKey(Array(10).fill(slate));
-
-  assert.equal(cyanTile.achromatic, false);
-  assert.equal(amberTile.achromatic, false);
-  assert.equal(pureSlate.achromatic, true);
-  assert.ok(amberTile.hue < 60, `amber hue should be warm (~38°), got ${amberTile.hue}`);
-  assert.ok(cyanTile.hue > 160 && cyanTile.hue < 210, `cyan hue should be ~188°, got ${cyanTile.hue}`);
-  assert.ok(compareColorKeys(amberTile, cyanTile) < 0, 'warm amber sorts before cool cyan');
-  assert.ok(compareColorKeys(cyanTile, pureSlate) < 0, 'chromatic tiles sort before achromatic tiles');
-
-  // Verify organizeTrayPieces in Color mode orders Kites by colorKeys
-  const { pieces } = newPuzzleForViewport('small', 7, { width: 1000, height: 700 });
-  const kites = pieces.filter(p => p.home.type === 'kite');
-  assert.ok(kites.length >= 3);
-  const keys = new Map<number, PieceColorKey>();
-  keys.set(kites[0].id, rgbToColorKey(40, 120, 240)); // blue (~216°)
-  keys.set(kites[1].id, rgbToColorKey(240, 50, 40)); // red (~3°)
-  keys.set(kites[2].id, rgbToColorKey(200, 200, 200)); // gray (achromatic)
-  for (let i = 3; i < kites.length; i++) keys.set(kites[i].id, rgbToColorKey(60, 200, 80)); // green (~130°)
-
-  const sorted = organizeTrayPieces(pieces, 'all', 'color', keys).kites.map(p => p.id);
-  assert.equal(sorted[0], kites[1].id, 'red kite should come first');
-  assert.ok(sorted.indexOf(kites[0].id) > sorted.indexOf(kites[1].id), 'blue comes after red');
-  assert.equal(sorted[sorted.length - 1], kites[2].id, 'achromatic gray sorts last');
+  const { kites } = organizeTrayPieces(state, 'all');
+  assert.equal(state.find(p => p.id === interiorKite.id)!.rotation, TRAY_SPAWN_ROTATION);
+  assert.ok(kites[0].border.length > 0, 'edge kites must remain ahead of a returned interior kite');
+  for (let i = 1; i < kites.length; i++) {
+    assert.ok(kites[i - 1].border.length >= kites[i].border.length);
+  }
 });

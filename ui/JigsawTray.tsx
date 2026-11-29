@@ -1,18 +1,9 @@
 // Scrollable tray for unplaced jigsaw pieces (spec 9): right-hand sidebar in
 // landscape, horizontal bottom strip in portrait, partitioned into upright
-// Kites and Darts sections with All/Edges filtering, multi-border-first or
-// dominant-color sorting, quick shape jumps, and returned-piece pinning.
+// Kites and Darts sections with All/Edges filtering, multi-border-first
+// ordering, and quick shape jump buttons.
 import { memo, useEffect, useMemo, useRef, type PointerEvent, type RefObject } from 'react';
-import { Palette } from 'lucide-react';
-import {
-  coverRect,
-  isEdgePiece,
-  organizeTrayPieces,
-  type Piece,
-  type PieceColorKey,
-  type TrayFilter,
-  type TraySort
-} from '../jigsaw';
+import { coverRect, isEdgePiece, organizeTrayPieces, type Piece, type TrayFilter } from '../jigsaw';
 import { drawPieceThumb, type Picture } from './jigsawDraw';
 
 interface Props {
@@ -24,9 +15,6 @@ interface Props {
   showOutlines: boolean;
   filter: TrayFilter;
   onFilter: (filter: TrayFilter) => void;
-  sort: TraySort;
-  onSort: (sort: TraySort) => void;
-  colorKeys?: ReadonlyMap<number, PieceColorKey>;
   isPortrait: boolean;
   dropHighlight: boolean;
   onStartFromTray: (id: number, e: PointerEvent<HTMLButtonElement>) => void;
@@ -69,16 +57,9 @@ const PieceThumb = memo(({ piece, picture, pictureRect, showOutlines, isPortrait
       onPointerDown={e => onStart(piece.id, e)}
       aria-label={`${shapeLabel} piece ${piece.id + 1}${edgeSuffix}`}
       style={{ touchAction: isPortrait ? 'pan-x' : 'pan-y' }}
-      className="relative shrink-0 w-16 h-16 rounded-md bg-slate-100 hover:bg-white shadow-sm hover:ring-2 hover:ring-sky-400 flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
+      className="shrink-0 w-16 h-16 rounded-md bg-slate-100 hover:bg-white shadow-sm hover:ring-2 hover:ring-sky-400 flex items-center justify-center cursor-grab active:cursor-grabbing select-none"
     >
       <canvas ref={canvasRef} className="w-16 h-16 pointer-events-none" />
-      {piece.returned !== undefined && (
-        <span
-          aria-hidden="true"
-          title="Returned from board"
-          className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
-        />
-      )}
     </button>
   );
 });
@@ -123,50 +104,38 @@ const FilterPills = ({
   </div>
 );
 
-const SortAndJumpControls = ({
-  sort,
-  onSort,
-  showJump,
+const ShapeJumpPills = ({
+  kitesCount,
+  dartsCount,
+  fullWidth,
   onJumpKites,
   onJumpDarts
 }: {
-  sort: TraySort;
-  onSort: (s: TraySort) => void;
-  showJump: boolean;
+  kitesCount: number;
+  dartsCount: number;
+  fullWidth: boolean;
   onJumpKites: () => void;
   onJumpDarts: () => void;
 }) => (
-  <div className="flex items-center justify-between gap-1">
+  <div
+    className={`flex rounded-md bg-slate-900/70 p-0.5 text-[11px] ${fullWidth ? 'w-full' : ''}`}
+    role="group"
+    aria-label="Jump to shape"
+  >
     <button
       type="button"
-      aria-pressed={sort === 'color'}
-      title={sort === 'color' ? 'Sorted by dominant color (click for default order)' : 'Sort pieces by dominant color'}
-      onClick={() => onSort(sort === 'color' ? 'default' : 'color')}
-      className={`px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition-colors ${
-        sort === 'color' ? 'bg-sky-600 text-white' : 'bg-slate-900/70 text-slate-300 hover:text-white'
-      }`}
+      onClick={onJumpKites}
+      className={`${fullWidth ? 'flex-1' : ''} px-2 py-0.5 rounded font-semibold text-slate-300 hover:text-white hover:bg-slate-700/80 whitespace-nowrap`}
     >
-      <Palette size={12} />
-      Color
+      Kites ({kitesCount})
     </button>
-    {showJump && (
-      <div className="flex rounded bg-slate-900/70 p-0.5 text-[11px]" role="group" aria-label="Jump to shape">
-        <button
-          type="button"
-          onClick={onJumpKites}
-          className="px-1.5 py-0.5 rounded font-semibold text-slate-300 hover:text-white hover:bg-slate-700/80"
-        >
-          Kites
-        </button>
-        <button
-          type="button"
-          onClick={onJumpDarts}
-          className="px-1.5 py-0.5 rounded font-semibold text-slate-300 hover:text-white hover:bg-slate-700/80"
-        >
-          Darts
-        </button>
-      </div>
-    )}
+    <button
+      type="button"
+      onClick={onJumpDarts}
+      className={`${fullWidth ? 'flex-1' : ''} px-2 py-0.5 rounded font-semibold text-slate-300 hover:text-white hover:bg-slate-700/80 whitespace-nowrap`}
+    >
+      Darts ({dartsCount})
+    </button>
   </div>
 );
 
@@ -213,9 +182,6 @@ export const JigsawTray = memo(
     showOutlines,
     filter,
     onFilter,
-    sort,
-    onSort,
-    colorKeys,
     isPortrait,
     dropHighlight,
     onStartFromTray
@@ -224,8 +190,8 @@ export const JigsawTray = memo(
     const dartsRef = useRef<HTMLDivElement>(null);
 
     const { kites, darts } = useMemo(
-      () => organizeTrayPieces(filter === 'edges' ? edgesInTray : allInTray, filter, sort, colorKeys),
-      [filter, edgesInTray, allInTray, sort, colorKeys]
+      () => organizeTrayPieces(filter === 'edges' ? edgesInTray : allInTray, filter),
+      [filter, edgesInTray, allInTray]
     );
 
     const scrollTo = (target: RefObject<HTMLDivElement | null>) =>
@@ -278,13 +244,15 @@ export const JigsawTray = memo(
                 edgeCount={edgesInTray.length}
                 fullWidth={!isPortrait}
               />
-              <SortAndJumpControls
-                sort={sort}
-                onSort={onSort}
-                showJump={showJump}
-                onJumpKites={() => scrollTo(kitesRef)}
-                onJumpDarts={() => scrollTo(dartsRef)}
-              />
+              {showJump && (
+                <ShapeJumpPills
+                  kitesCount={kites.length}
+                  dartsCount={darts.length}
+                  fullWidth={!isPortrait}
+                  onJumpKites={() => scrollTo(kitesRef)}
+                  onJumpDarts={() => scrollTo(dartsRef)}
+                />
+              )}
             </>
           )}
         </div>

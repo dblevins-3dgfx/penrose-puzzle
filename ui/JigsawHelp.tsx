@@ -8,7 +8,7 @@ export const JigsawHelp = ({ isTouchDevice, onClose }: { isTouchDevice: boolean;
       <li>The gray outline in the center shows where the pieces go; unplaced pieces start in the scrollable tray</li>
       <li>
         Drag a piece out of the tray onto the board (or tap it to place it on the board); tray pieces point upward,
-        grouped into Kites and Darts with All / Edges filtering and optional Color sorting
+        grouped into Kites and Darts with multi-border corners first and All / Edges filtering
       </li>
       <li>Pieces with a dark-and-gold edge are edge pieces: that edge is part of the puzzle's outer border</li>
       <li>
