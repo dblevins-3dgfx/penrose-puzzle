@@ -23,6 +23,7 @@ import {
   borderEdges,
   boundsOf,
   bringToFront,
+  canLockGroup,
   canReturnToTray,
   choosePieces,
   chooseSymmetricPieces,
@@ -417,10 +418,14 @@ test('turning a piece rotates it about its center in 36 degree steps', () => {
   assert.deepEqual(rotateGroup([p], 0, -2), [{ ...p, rotation: 252 }]);
 });
 
-test('turning a piece near its home to its home angle locks it in', () => {
-  const [turned] = rotateGroup([kitePiece({ x: 305, y: 300, rotation: 36 })], 0, 1);
-  assert.equal(turned.locked, true);
-  assert.equal(turned.x, 300);
+test('turning an edge piece near its home to its home angle locks it in, while an isolated interior piece stays loose', () => {
+  const [turnedEdge] = rotateGroup([kitePiece({ x: 305, y: 300, rotation: 36, border: [0] })], 0, 1);
+  assert.equal(turnedEdge.locked, true);
+  assert.equal(turnedEdge.x, 300);
+
+  const [turnedInterior] = rotateGroup([kitePiece({ x: 305, y: 300, rotation: 36, border: [] })], 0, 1);
+  assert.equal(turnedInterior.locked, false);
+  assert.equal(turnedInterior.rotation, 72);
 });
 
 // ---------------------------------------------------------------------
@@ -540,6 +545,77 @@ test('a piece snapped against a locked piece locks into place', () => {
   const [, m2] = settleGroup([locked, mm], m.id);
   assert.equal(m2.locked, true);
   assert.equal(m2.x, m.home.x);
+});
+
+test('interior pieces only lock when bordering a locked piece or grouped with an edge piece', () => {
+  const large = newPuzzle('large', 42, true);
+  const interiors = large.filter(p => !isEdgePiece(p));
+  assert.ok(interiors.length >= 2, 'large puzzle has interior pieces');
+
+  // Find two neighboring interior pieces (i1, i2) where i1 also borders an edge piece e1
+  const i1 = interiors.find(
+    a => interiors.some(b => b.id !== a.id && neighbors(a, b)) && large.some(e => isEdgePiece(e) && neighbors(a, e))
+  )!;
+  const i2 = interiors.find(b => b.id !== i1.id && neighbors(i1, b))!;
+  const e1 = large.find(e => isEdgePiece(e) && neighbors(i1, e))!;
+
+  const atHome = (p: Piece, dx = 0, dy = 0, turn = 0): Piece => placed(p, p.home.x + dx, p.home.y + dy, turn);
+
+  // 1. Isolated interior piece dropped or rotated at its exact home does NOT lock
+  const soloInterior = large.map(p => (p.id === i1.id ? atHome(p) : p));
+  assert.equal(canLockGroup(soloInterior, i1.group), false);
+  const afterSolo = settleGroup(soloInterior, i1.id);
+  assert.equal(afterSolo.find(p => p.id === i1.id)!.locked, false);
+
+  const soloRotated = rotateGroup(
+    large.map(p => (p.id === i1.id ? atHome(p, 0, 0, 324) : p)),
+    i1.id,
+    1
+  );
+  assert.equal(soloRotated.find(p => p.id === i1.id)!.locked, false);
+
+  // 2. Edge piece dropped at its home DOES lock immediately
+  const soloEdge = large.map(p => (p.id === e1.id ? atHome(p, 6, -4) : p));
+  assert.equal(canLockGroup(soloEdge, e1.group), true);
+  const afterEdge = settleGroup(soloEdge, e1.id);
+  assert.equal(afterEdge.find(p => p.id === e1.id)!.locked, true);
+
+  // 3. Interior piece dropped or rotated at home next to that locked neighbor DOES lock
+  const nextToLocked = afterEdge.map(p => (p.id === i1.id ? atHome(p, -5, 7) : p));
+  assert.equal(canLockGroup(nextToLocked, i1.group), true);
+  const afterNext = settleGroup(nextToLocked, i1.id);
+  assert.equal(afterNext.find(p => p.id === i1.id)!.locked, true);
+
+  const nextRotated = rotateGroup(
+    afterEdge.map(p => (p.id === i1.id ? atHome(p, 4, -3, 324) : p)),
+    i1.id,
+    1
+  );
+  assert.equal(nextRotated.find(p => p.id === i1.id)!.locked, true);
+
+  // 4. Two loose interior pieces still snap together into a movable group without locking,
+  //    even right at their homes; once anchored against a locked neighbor they lock as a whole
+  const twoInteriors = large.map(p => (p.id === i1.id ? atHome(p) : p.id === i2.id ? atHome(p, 6, -5) : p));
+  const snappedLoose = settleGroup(twoInteriors, i2.id);
+  const s1 = snappedLoose.find(p => p.id === i1.id)!;
+  const s2 = snappedLoose.find(p => p.id === i2.id)!;
+  assert.equal(s1.group, s2.group, 'interior pieces snap together into one group');
+  assert.equal(s1.locked, false);
+  assert.equal(s2.locked, false);
+
+  // Lock e1 (bordering i1), then drop the {i1, i2} group at home -> both lock together
+  const withLockedAnchor = snappedLoose.map(p =>
+    p.id === e1.id ? { ...p, x: p.home.x, y: p.home.y, rotation: p.home.rotation, locked: true, inTray: false } : p
+  );
+  const lockedCluster = settleGroup(withLockedAnchor, i2.id);
+  assert.equal(lockedCluster.find(p => p.id === i1.id)!.locked, true);
+  assert.equal(lockedCluster.find(p => p.id === i2.id)!.locked, true);
+
+  // 5. Joining an interior piece to a loose edge piece at home chains and locks both
+  const chainSetup = large.map(p => (p.id === e1.id ? atHome(p, 5, 0) : p.id === i1.id ? atHome(p, 10, 0) : p));
+  const chained = settleGroup(chainSetup, i1.id);
+  assert.equal(chained.find(p => p.id === e1.id)!.locked, true);
+  assert.equal(chained.find(p => p.id === i1.id)!.locked, true);
 });
 
 test('the puzzle is solved when every piece is locked', () => {
