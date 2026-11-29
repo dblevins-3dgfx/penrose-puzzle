@@ -8,6 +8,7 @@
 
 import {
   DEFAULT_BOARD,
+  EDGE_LENGTHS,
   ROTATION_STEP,
   TILE_SIZE,
   rotateBy,
@@ -567,16 +568,29 @@ export interface TraySections {
 export const trayPieces = (pieces: readonly Piece[], filter: TrayFilter = 'all'): Piece[] =>
   pieces.filter(p => p.inTray && !p.locked && (filter === 'all' || isEdgePiece(p)));
 
-// Partitions visible tray pieces into Kites and Darts sections, sorted by
-// border-edge count descending within each shape so multi-border "corner"
-// pieces (3-edge, 2-edge) always appear at the top, preserving existing order
-// within each tier.
+// Compares two pieces by their outer-border signature so tray sections order
+// strictly by total border length (long = L, short = L / phi):
+//   2L+1S > 1L+2S > 2L > 1L+1S > 2S > 1L > 1S > interior
+// Ties with the same length mix (for example left-long vs right-long) are
+// grouped by edge bitmask so matching border silhouettes sit together while
+// preserving shuffled order within each silhouette.
+export const compareBorderSignature = (a: Piece, b: Piece): number => {
+  const countDiff = b.border.length - a.border.length;
+  if (countDiff !== 0) return countDiff;
+  const longCount = (p: Piece) => p.border.filter(k => EDGE_LENGTHS[k] === 'long').length;
+  const longDiff = longCount(b) - longCount(a);
+  if (longDiff !== 0) return longDiff;
+  const mask = (p: Piece) => p.border.reduce((m, k) => m | (1 << k), 0);
+  return mask(a) - mask(b);
+};
+
+// Partitions visible tray pieces into Kites and Darts sections, ordered by
+// border signature (count, long edges before short, then matching silhouette).
 export const organizeTrayPieces = (pieces: readonly Piece[], filter: TrayFilter): TraySections => {
   const visible = trayPieces(pieces, filter);
-  const byBorderCount = (a: Piece, b: Piece): number => b.border.length - a.border.length;
   return {
-    kites: visible.filter(p => p.home.type === 'kite').sort(byBorderCount),
-    darts: visible.filter(p => p.home.type === 'dart').sort(byBorderCount)
+    kites: visible.filter(p => p.home.type === 'kite').sort(compareBorderSignature),
+    darts: visible.filter(p => p.home.type === 'dart').sort(compareBorderSignature)
   };
 };
 

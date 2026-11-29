@@ -30,6 +30,7 @@ import {
   choosePieces,
   chooseSymmetricPieces,
   clampLoosePieces,
+  compareBorderSignature,
   computeViewportLayout,
   coverRect,
   detectCelebrations,
@@ -1247,7 +1248,7 @@ test('TRAY_THUMB_ROTATION points both Kite and Dart 72° apexes straight upward 
   assert.ok(pieces.every(p => p.rotation === TRAY_SPAWN_ROTATION));
 });
 
-test('organizeTrayPieces partitions Kites and Darts and puts multi-border corners first within each shape', () => {
+test('organizeTrayPieces partitions Kites and Darts and orders by border signature (count, edge lengths, silhouette)', () => {
   const { pieces } = newPuzzleForViewport('large', 21, { width: 1200, height: 800 });
 
   for (const filter of ['all', 'edges'] as const) {
@@ -1260,12 +1261,41 @@ test('organizeTrayPieces partitions Kites and Darts and puts multi-border corner
     for (const group of [kites, darts]) {
       for (let i = 1; i < group.length; i++) {
         assert.ok(
-          group[i - 1].border.length >= group[i].border.length,
-          `border edge count must be non-increasing (${filter})`
+          compareBorderSignature(group[i - 1], group[i]) <= 0,
+          `border signature order must be non-decreasing (${filter})`
         );
       }
     }
   }
+});
+
+test('compareBorderSignature ranks longer border edges first (2L+1S > 1L+2S > 2L > 1L+1S > 2S > 1L > 1S > interior) and groups matching silhouettes', () => {
+  const { pieces } = newPuzzleForViewport('small', 3, { width: 1000, height: 700 });
+  const base = pieces.find(p => p.home.type === 'kite')!;
+  const make = (id: number, border: number[]): Piece => ({ ...base, id, inTray: true, locked: false, border });
+
+  // Edges 0 & 3 are long; edges 1 & 2 are short.
+  const expectedOrder: [string, number[]][] = [
+    ['2L+1S', [0, 1, 3]],
+    ['1L+2S', [0, 1, 2]],
+    ['2L', [0, 3]],
+    ['1L+1S (left)', [0, 1]],
+    ['1L+1S (right)', [2, 3]],
+    ['2S', [1, 2]],
+    ['1L (left)', [0]],
+    ['1L (right)', [3]],
+    ['1S (left)', [1]],
+    ['1S (right)', [2]],
+    ['interior', []]
+  ];
+  // Shuffle input in reverse order and sort via organizeTrayPieces
+  const input = expectedOrder.map(([, border], idx) => make(idx, border)).reverse();
+  const { kites } = organizeTrayPieces(input, 'all');
+  assert.deepEqual(
+    kites.map(p => p.id),
+    expectedOrder.map((_, idx) => idx),
+    'every border length & silhouette tier should appear in exact descending length order'
+  );
 });
 
 test('returning an interior piece to the tray preserves border-count ordering in its shape section', () => {
@@ -1280,6 +1310,6 @@ test('returning an interior piece to the tray preserves border-count ordering in
   assert.equal(state.find(p => p.id === interiorKite.id)!.rotation, TRAY_SPAWN_ROTATION);
   assert.ok(kites[0].border.length > 0, 'edge kites must remain ahead of a returned interior kite');
   for (let i = 1; i < kites.length; i++) {
-    assert.ok(kites[i - 1].border.length >= kites[i].border.length);
+    assert.ok(compareBorderSignature(kites[i - 1], kites[i]) <= 0);
   }
 });
