@@ -15,6 +15,7 @@ import {
 import { Sparkles } from 'lucide-react';
 import type { Point } from '../rules';
 import {
+  applyPlacePieceHint,
   boundsOf,
   coverRect,
   isAllPlacedUnsolved,
@@ -70,6 +71,7 @@ interface PuzzleState {
   baseHomes: Piece['home'][];
   pieces: Piece[];
   selectedId: number | null;
+  hintsUsed: number;
   homeBounds: ReturnType<typeof boundsOf>;
   borderLoops: Point[][];
   trayAll: Piece[];
@@ -96,6 +98,7 @@ const makePuzzleState = (
     baseHomes: pieces.map(p => p.home),
     pieces,
     selectedId: null,
+    hintsUsed: 0,
     homeBounds: homeBoundsOf(pieces),
     borderLoops: orderedBorderLoops(pieces),
     trayAll: trayPieces(pieces, 'all'),
@@ -347,6 +350,24 @@ const useJigsawSession = (
     [puzzle.selectedId, settings.freePlacement, updatePieces]
   );
 
+  const placeHint = useCallback(() => {
+    setPuzzle(prev => {
+      const res = applyPlacePieceHint(prev.pieces, prev.selectedId, settings.freePlacement);
+      if (!res) return prev;
+      const nextAll = trayPieces(res.pieces, 'all');
+      const nextEdges = trayPieces(res.pieces, 'edges');
+      return {
+        ...prev,
+        pieces: res.pieces,
+        selectedId: null,
+        hintsUsed: prev.hintsUsed + 1,
+        trayAll: samePieceRefs(prev.trayAll, nextAll) ? prev.trayAll : nextAll,
+        trayEdges: samePieceRefs(prev.trayEdges, nextEdges) ? prev.trayEdges : nextEdges,
+        trayFilter: resolveTrayFilter(res.pieces, prev.trayFilter)
+      };
+    });
+  }, [settings.freePlacement]);
+
   return {
     puzzle,
     selectedId: puzzle.selectedId,
@@ -357,7 +378,8 @@ const useJigsawSession = (
     changeSymmetric,
     changeFreePlacement,
     updatePieces,
-    rotate
+    rotate,
+    placeHint
   };
 };
 
@@ -543,6 +565,8 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
         onNewPuzzle={session.restartPuzzle}
         picture={settings.picture}
         onPicture={selectPicture}
+        onHint={session.placeHint}
+        hintsUsed={puzzle.hintsUsed}
         placed={placed}
         total={total}
         solved={solved}

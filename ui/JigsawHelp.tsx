@@ -32,6 +32,9 @@ export const JigsawHelp = ({ isTouchDevice, onClose }: { isTouchDevice: boolean;
         Settings: change Puzzle size, toggle Symmetric layout or Free placement (snap to any Penrose-legal edge; tap
         then drag a placed piece to lift it), Show picture, or Show tile outlines
       </li>
+      <li>
+        Hint places the selected piece (or a helpful edge/neighbor piece from the tray) straight into its correct spot
+      </li>
       <li>New puzzle starts over with a different part of the tiling</li>
     </ul>
   </Overlay>

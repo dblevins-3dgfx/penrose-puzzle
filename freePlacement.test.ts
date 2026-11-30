@@ -3,15 +3,26 @@ import assert from 'node:assert/strict';
 import { centroidOf, edgesOf, getVertices, isLegalPlacement, sameEdge, type Point, type Tile } from './rules';
 import {
   LOCK_RADIUS,
+  TRAY_SPAWN_ROTATION,
+  applyPlacePieceHint,
+  bestAlignedRotation,
   detectCelebrations,
   isAllPlacedUnsolved,
   isEdgePiece,
+  isFiveFoldOutline,
   isPieceAtHome,
+  isPieceAtRotatedHome,
   isSolved,
   neighbors,
   newPuzzle,
+  newPuzzleForViewport,
   pieceTile,
+  repositionForViewport,
+  rotatedHome,
   shareEdge,
+  solvedRotation,
+  takeFromTray,
+  validSolutionRotations,
   type Piece
 } from './jigsaw';
 import {
@@ -497,4 +508,159 @@ test('lockPulseVertices highlights a misplaced piece at its placed spot, never a
   const homeVerts = getVertices(placed.home);
   assert.deepEqual(pulseVerts, placedVerts);
   assert.notDeepEqual(pulseVerts, homeVerts);
+});
+
+// ---------------------------------------------------------------------
+// 5-fold rotation-invariant win & Place-a-piece hint (#96)
+// ---------------------------------------------------------------------
+
+test('isFiveFoldOutline identifies symmetric D5 mandalas (and survives viewport resize) while rejecting D1 and asymmetric layouts', () => {
+  const { pieces: largeSym } = newPuzzleForViewport('large', 11, { width: 1200, height: 800 }, true);
+  assert.equal(isFiveFoldOutline(largeSym), true);
+  assert.deepEqual(validSolutionRotations(largeSym).angles, [0, 72, 144, 216, 288]);
+
+  const resized = repositionForViewport(largeSym, { width: 390, height: 640 }).pieces;
+  assert.equal(isFiveFoldOutline(resized), true, '5-fold symmetry must survive viewport resize');
+
+  const { pieces: medSym } = newPuzzleForViewport('medium', 11, { width: 1200, height: 800 }, true);
+  assert.equal(isFiveFoldOutline(medSym), false, '24-piece D1 layout is not 5-fold rotationally symmetric');
+
+  const { pieces: largeAsym } = newPuzzleForViewport('large', 11, { width: 1200, height: 800 }, false);
+  assert.equal(isFiveFoldOutline(largeAsym), false, 'asymmetric large layout is not 5-fold symmetric');
+});
+
+test('a 5-fold D5 mandala assembled seamlessly at any 72°*k rotation counts as solved, while swaps still fail', () => {
+  const { pieces } = newPuzzleForViewport('large', 23, { width: 1200, height: 800 }, true);
+  const { center } = validSolutionRotations(pieces);
+
+  for (const angle of [0, 72, 144, 216, 288]) {
+    const assembled = pieces.map(p => {
+      const target = rotatedHome(p, center, angle);
+      return { ...p, x: target.x, y: target.y, rotation: target.rotation, locked: true, inTray: false };
+    });
+    assert.equal(solvedRotation(assembled), angle);
+    assert.equal(isSolved(assembled), true);
+    assert.equal(isAllPlacedUnsolved(assembled), false);
+  }
+
+  // Placing the final piece into the +144° solution triggers puzzleSolved
+  const targetAngle = 144;
+  const lastId = pieces[0].id;
+  const almost144 = pieces.map(p => {
+    const target = rotatedHome(p, center, targetAngle);
+    return p.id === lastId
+      ? { ...p, x: target.x + 12, y: target.y, rotation: target.rotation, locked: false, inTray: false }
+      : { ...p, x: target.x, y: target.y, rotation: target.rotation, locked: true, inTray: false };
+  });
+  const done144 = almost144.map(p => {
+    if (p.id !== lastId) return p;
+    const target = rotatedHome(p, center, targetAngle);
+    return { ...p, x: target.x, y: target.y, rotation: target.rotation, locked: true };
+  });
+  assert.equal(detectCelebrations(almost144, done144, true).puzzleSolved, true);
+
+  // Swapping two kites within the +144° solution must NOT solve
+  const kites = pieces.filter(p => p.home.type === 'kite');
+  const [k1, k2] = kites;
+  const t1 = rotatedHome(k1, center, targetAngle);
+  const t2 = rotatedHome(k2, center, targetAngle);
+  const swapped144 = done144.map(p => {
+    if (p.id === k1.id) return { ...p, x: t2.x, y: t2.y, rotation: t2.rotation };
+    if (p.id === k2.id) return { ...p, x: t1.x, y: t1.y, rotation: t1.rotation };
+    return p;
+  });
+  assert.equal(solvedRotation(swapped144), null);
+  assert.equal(isSolved(swapped144), false);
+  assert.equal(isAllPlacedUnsolved(swapped144), true);
+});
+
+test('applyPlacePieceHint places a selected loose piece or best edge/neighbor piece and tracks the player 5-fold rotation', () => {
+  const { pieces, layout } = newPuzzleForViewport('large', 17, { width: 1200, height: 800 }, true);
+  const { center } = validSolutionRotations(pieces);
+
+  // 1. Empty board with nothing selected -> places a multi-border edge piece at 0°
+  const firstHint = applyPlacePieceHint(pieces, null, true)!;
+  assert.ok(firstHint);
+  assert.equal(firstHint.rotation, 0);
+  const firstPlaced = firstHint.pieces.find(p => p.id === firstHint.placedId)!;
+  assert.equal(firstPlaced.locked, true);
+  assert.equal(firstPlaced.inTray, false);
+  assert.equal(isEdgePiece(firstPlaced), true);
+  assert.equal(isPieceAtHome(firstPlaced), true);
+
+  // 2. With a specific loose piece selected -> places that exact piece
+  const chosen = pieces.find(p => p.id !== firstHint.placedId)!;
+  const withLoose = takeFromTray(firstHint.pieces, chosen.id, { x: 250, y: 250 }, layout.board);
+  const selHint = applyPlacePieceHint(withLoose, chosen.id, true)!;
+  assert.equal(selHint.placedId, chosen.id);
+  assert.equal(isPieceAtHome(selHint.pieces.find(p => p.id === chosen.id)!), true);
+
+  // 3. Player already built 3 pieces cleanly in the +216° rotated wedge -> Hint adopts 216° and picks an adjacent neighbor
+  const seed = pieces.find(isEdgePiece)!;
+  const adjIds = neighborIds(pieces, seed);
+  const clusterIds = new Set([
+    seed.id,
+    adjIds[0],
+    adjIds[1] ??
+      neighborIds(
+        pieces,
+        pieces.find(p => p.id === adjIds[0])!
+      )[0]
+  ]);
+  const partial216 = pieces.map(p => {
+    if (!clusterIds.has(p.id)) return p;
+    const t = rotatedHome(p, center, 216);
+    return { ...p, x: t.x, y: t.y, rotation: t.rotation, locked: true, inTray: false };
+  });
+  assert.equal(bestAlignedRotation(partial216, true).angle, 216);
+  const next216 = applyPlacePieceHint(partial216, null, true)!;
+  assert.equal(next216.rotation, 216);
+  const hinted216 = next216.pieces.find(p => p.id === next216.placedId)!;
+  assert.equal(hinted216.locked, true);
+  assert.equal(isPieceAtRotatedHome(hinted216, center, 216), true);
+  assert.ok(
+    [...clusterIds].some(cid =>
+      neighbors(
+        hinted216,
+        pieces.find(p => p.id === cid)!
+      )
+    ),
+    'auto-hint should pick an unplaced neighbor bordering the already-aligned cluster'
+  );
+});
+
+test('applyPlacePieceHint evicts obstructing wrong pieces back to tray, highlights relocated locks, and solves when repeated', () => {
+  const { pieces } = newPuzzleForViewport('small', 7, { width: 1000, height: 700 }, true);
+  const kites = pieces.filter(p => p.home.type === 'kite');
+  const [k1, k2] = kites;
+
+  // All pieces locked, except k1 and k2 are swapped
+  const swappedAll = pieces.map(p => {
+    if (p.id === k1.id)
+      return { ...p, x: k2.home.x, y: k2.home.y, rotation: k2.home.rotation, locked: true, inTray: false };
+    if (p.id === k2.id)
+      return { ...p, x: k1.home.x, y: k1.home.y, rotation: k1.home.rotation, locked: true, inTray: false };
+    return { ...p, x: p.home.x, y: p.home.y, rotation: p.home.rotation, locked: true, inTray: false };
+  });
+
+  const fix1 = applyPlacePieceHint(swappedAll, null, true)!;
+  assert.ok(fix1);
+  const fixedPiece = fix1.pieces.find(p => p.id === fix1.placedId)!;
+  const evictedId = fix1.placedId === k1.id ? k2.id : k1.id;
+  const evicted = fix1.pieces.find(p => p.id === evictedId)!;
+  assert.equal(isPieceAtHome(fixedPiece), true);
+  assert.equal(evicted.locked, false);
+  assert.equal(evicted.inTray, true);
+  assert.equal(evicted.rotation, TRAY_SPAWN_ROTATION);
+
+  // Relocating a misplaced locked piece via Hint still fires lock highlight on the placed piece
+  const celeb1 = detectCelebrations(swappedAll, fix1.pieces, true);
+  assert.deepEqual(celeb1.newlyLockedIds, [fix1.placedId]);
+  assert.equal(celeb1.puzzleSolved, false);
+
+  // One more hint places the evicted piece and solves the puzzle
+  const fix2 = applyPlacePieceHint(fix1.pieces, null, true)!;
+  assert.equal(isSolved(fix2.pieces), true);
+  assert.equal(detectCelebrations(fix1.pieces, fix2.pieces, true).puzzleSolved, true);
+  assert.equal(applyPlacePieceHint(fix2.pieces, null, true), null, 'solved puzzle returns null');
 });
