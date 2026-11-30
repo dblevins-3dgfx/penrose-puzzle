@@ -560,5 +560,37 @@
       "sandbox.snap.100": 0.67,
       "sandbox.autorotate.100": 0.9
     }
+  },
+  {
+    "sha": "438453e",
+    "timestamp": "2026-11-30T01:54:33.487Z",
+    "bundle": {
+      "jsBytes": 332648,
+      "jsGzipBytes": 103649,
+      "cssBytes": 28542,
+      "cssGzipBytes": 5778
+    },
+    "medians": {
+      "jigsaw.newPuzzle.small": 7.37,
+      "jigsaw.newPuzzle.medium": 12.32,
+      "jigsaw.newPuzzle.large": 7.79,
+      "jigsaw.newPuzzle.xl": 12.68,
+      "jigsaw.newPuzzle.giant": 22.14,
+      "jigsaw.pieceAt.giant": 0.12,
+      "jigsaw.moveGroup.giant": 0.01,
+      "jigsaw.settleGroup.giant": 0.03,
+      "jigsaw.celebrations.giant": 0.03,
+      "pictures.matching.large": 0.03,
+      "pictures.subdivided.giant": 1.31,
+      "pictures.independent.giant": 1.88,
+      "sandbox.connected.30": 0.44,
+      "sandbox.legal.30": 0.21,
+      "sandbox.snap.30": 0.48,
+      "sandbox.autorotate.30": 1.65,
+      "sandbox.connected.100": 0.61,
+      "sandbox.legal.100": 0.03,
+      "sandbox.snap.100": 0.64,
+      "sandbox.autorotate.100": 0.9
+    }
   }
 ]
