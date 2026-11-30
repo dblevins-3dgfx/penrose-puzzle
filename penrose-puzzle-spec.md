@@ -157,17 +157,13 @@ Implementation notes: pointer events (`pointerdown/move/up/leave`), `touch-actio
 
 ### The picture
 
-- The toolbar's **Picture** selector chooses among six built-in pictures drawn by the app (saved in the browser; see Saved settings below):
+- The toolbar's **Picture** selector chooses among three built-in Penrose tiling pictures drawn by the app (saved in the browser; see Saved settings below):
   - **Penrose (Subdivided)** (default): the puzzle's own Penrose tiling deflated 2 levels (sub-tile long edge `60 / phi^2`), with boundary half-tiles reflected across their axes so tiles straddling the puzzle border are whole.
   - **Penrose (Matching)**: aligns 1:1 with the puzzle's own tiles (long edge 60).
   - **Penrose (Independent)**: a separate Penrose tiling generated from a derived seed (changing on **New puzzle**, deterministic for `?seed=`), at long edge 38 and an independent rotation and offset, covering the puzzle's bounding box.
-  - **Topographic Map**: a seeded relief map (`pictures/topographic.ts`, 840 x 840, changing on **New puzzle** and deterministic for `?seed=`) generated from a domain-warped multi-octave elevation field with off-center landmass peak and ocean basin, hypsometric coastal-to-alpine tinting, directional NW hillshading, uniform-width contour lines (heavier index contours and crisp shoreline), and subtle cartographic graticule hairlines.
-  - **Celestial Star Chart**: a seeded vintage planisphere (`pictures/starChart.ts`, 960 x 960, changing on **New puzzle** and deterministic for `?seed=`) on deep midnight indigo with glowing off-center nebula clouds, Milky Way dust band, brass astrolabe graticules and tilted dashed ecliptic ring, seeded constellations and starfield, a ringed golden planet, crescent moon, and 8-point brass compass rose.
-  - **Sunset**: a landscape at sunset (`pictures/sunset.ts`, 600 x 600).
 - All three Penrose tiling pictures are painted over calm **dark slate stained-glass tiles** (kites slightly lighter slate, darts deeper midnight slate, dark lead lines) overlaid with **uniquely colored Conway circular matching-arc loops and border-to-border strands**:
   - Connected arcs of the same family sharing tile edges are grouped into continuous curves (`traceArcLoops`), spanning both **primary** curves (centered at kite `O` radius `L / phi` and dart `M` radius `L / phi^2`, joining across long edges, drawn slightly bolder) and **secondary** curves (centered at kite `C` radius `L / phi^2` and dart `A'` radius `L / phi^3`, joining across short edges).
   - Each connected loop or strand is deterministically assigned a vivid high-contrast luminous jewel color (`colorArcLoops`, reproducible per `?seed=` and varied on **New puzzle**) using greedy perceptual-distance graph coloring so tangent primary/secondary arcs on every tile and neighboring curves around shared vertices stay clearly separated, framed in dark arc casings so tangent arcs never visually bleed into each other.
-- **Your picture** opens the device's file picker for an image; it replaces the picture for the current and later puzzles until a built-in picture is chosen from the **Picture** selector or the page is reloaded. It is read in the browser and never uploaded.
 - The picture is scaled to cover the solved puzzle's bounding box, keeping its proportions and centered, with any overhang cut off evenly. Each piece shows the part of the picture over its home, moved and turned with the piece.
 
 ### Play

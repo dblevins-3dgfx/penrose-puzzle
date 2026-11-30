@@ -11,8 +11,6 @@ import { performance } from 'node:perf_hooks';
 import { autoRotatePlacement, findConnectedEdges, isLegalPlacement, snapPosition, type Tile } from '../rules';
 import { detectCelebrations, moveGroup, newPuzzle, pieceAt, settleGroup } from '../jigsaw';
 import { pictureTiles } from '../pictures/penrose';
-import { renderTopographicPixels, TOPO_CANVAS_SIZE } from '../pictures/topographic';
-import { STAR_CHART_SIZE, starChartLayoutForSeed } from '../pictures/starChart';
 import { PUZZLE_SIZES } from '../settings';
 import {
   appendHistory,
@@ -117,22 +115,6 @@ const runPictureBenchmarks = (largeHomes: Tile[], giantHomes: Tile[]): BenchEntr
     () => pictureTiles('independent', giantHomes, 42),
     2,
     7
-  ),
-  runCase(
-    'pictures.topographic',
-    'pictures',
-    `Topographic (${TOPO_CANVAS_SIZE}×${TOPO_CANVAS_SIZE})`,
-    () => renderTopographicPixels(TOPO_CANVAS_SIZE, 42),
-    1,
-    3
-  ),
-  runCase(
-    'pictures.starchart',
-    'pictures',
-    `Star Chart layout (${STAR_CHART_SIZE})`,
-    () => starChartLayoutForSeed(STAR_CHART_SIZE, 42),
-    5,
-    80
   )
 ];
 

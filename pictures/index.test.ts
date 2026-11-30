@@ -15,6 +15,7 @@ test('PICTURE_PLUGINS has unique ids, non-empty labels, and render functions', (
 });
 
 test('PICTURE_STYLES, DEFAULT_PICTURE_STYLE, and getPicturePlugin stay in sync with PICTURE_PLUGINS', () => {
+  assert.deepEqual(PICTURE_STYLES, ['subdivided', 'matching', 'independent']);
   assert.deepEqual(
     PICTURE_STYLES,
     PICTURE_PLUGINS.map(p => p.id)
