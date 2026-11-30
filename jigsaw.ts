@@ -17,6 +17,7 @@ import {
   sameEdge,
   samePoint,
   edgesOf,
+  tilesOverlap,
   type BoardSize,
   type Point,
   type Tile
@@ -759,7 +760,7 @@ export const drawLayers = (pieces: readonly Piece[]): Piece[][] => {
 };
 
 // ---------------------------------------------------------------------
-// Progress and celebratory milestones
+// Progress, 5-fold rotation-invariant solve, and Place-a-piece hint (#96)
 // ---------------------------------------------------------------------
 
 export const progress = (pieces: readonly Piece[]) => ({
@@ -767,17 +768,204 @@ export const progress = (pieces: readonly Piece[]) => ({
   total: pieces.length
 });
 
-// True if `piece` sits at its true solved home position and angle.
+const FIVE_FOLD_ANGLES = [0, 72, 144, 216, 288] as const;
+
+const outlineSymmetryCenter = (pieces: readonly Piece[]): Point => {
+  const n = pieces.length || 1;
+  let sx = 0;
+  let sy = 0;
+  for (const p of pieces) {
+    sx += p.home.x;
+    sy += p.home.y;
+  }
+  return { x: sx / n, y: sy / n };
+};
+
+// A piece's home rotated by `angleDeg` (clockwise) around `center`.
+export const rotatedHome = (piece: Piece, center: Point, angleDeg: number): Tile => {
+  if (((angleDeg % 360) + 360) % 360 === 0) return piece.home;
+  const at = turnAbout(piece.home, center, angleDeg);
+  return {
+    type: piece.home.type,
+    x: at.x,
+    y: at.y,
+    rotation: (((piece.home.rotation + angleDeg) % 360) + 360) % 360
+  };
+};
+
+// True if rotating every home tile by +72° around the mean home centroid maps
+// the tiling onto itself (exact 5-fold D5 rotational symmetry).
+export const isFiveFoldOutline = (pieces: readonly Piece[]): boolean => {
+  if (pieces.length === 0 || pieces.length % 5 !== 0) return false;
+  const center = outlineSymmetryCenter(pieces);
+  return pieces.every(p => {
+    const rot = rotatedHome(p, center, 72);
+    return pieces.some(
+      q =>
+        q.home.type === rot.type &&
+        (((q.home.rotation - rot.rotation) % 360) + 360) % 360 === 0 &&
+        Math.hypot(q.home.x - rot.x, q.home.y - rot.y) <= 1.5
+    );
+  });
+};
+
+export const validSolutionRotations = (pieces: readonly Piece[]): { center: Point; angles: readonly number[] } => ({
+  center: outlineSymmetryCenter(pieces),
+  angles: isFiveFoldOutline(pieces) ? FIVE_FOLD_ANGLES : [0]
+});
+
+export const isPieceAtRotatedHome = (piece: Piece, center: Point, angleDeg: number): boolean => {
+  const target = rotatedHome(piece, center, angleDeg);
+  return (
+    (((piece.rotation - target.rotation) % 360) + 360) % 360 === 0 &&
+    Math.hypot(piece.x - target.x, piece.y - target.y) <= 1.5
+  );
+};
+
+// True if `piece` sits at its canonical (0°) solved home position and angle.
 export const isPieceAtHome = (piece: Piece): boolean =>
   turnOf(piece) === 0 && Math.hypot(piece.x - piece.home.x, piece.y - piece.home.y) <= 1.5;
 
-export const isSolved = (pieces: readonly Piece[]): boolean =>
-  pieces.length > 0 && pieces.every(p => p.locked && isPieceAtHome(p));
+// Returns the valid solution rotation angle (0, or 72*k on a 5-fold D5 outline)
+// matched by all locked pieces, or null if not yet solved.
+export const solvedRotation = (pieces: readonly Piece[]): number | null => {
+  if (pieces.length === 0 || !pieces.every(p => p.locked)) return null;
+  const { center, angles } = validSolutionRotations(pieces);
+  for (const angle of angles) {
+    if (pieces.every(p => isPieceAtRotatedHome(p, center, angle))) return angle;
+  }
+  return null;
+};
+
+export const isSolved = (pieces: readonly Piece[]): boolean => solvedRotation(pieces) !== null;
 
 // True when every piece is placed on the board yet at least one piece is not
-// at its true solved home (only reachable in Free Placement mode).
+// aligned with any valid solution rotation (only reachable in Free Placement).
 export const isAllPlacedUnsolved = (pieces: readonly Piece[]): boolean =>
   pieces.length > 0 && pieces.every(p => p.locked) && !isSolved(pieces);
+
+// Picks the valid solution rotation (0 in standard mode; best-matching 72*k in
+// Free Placement on a 5-fold outline) with the most already-aligned placed
+// pieces, breaking ties in favor of 0°.
+export const bestAlignedRotation = (
+  pieces: readonly Piece[],
+  freePlacement: boolean
+): { center: Point; angle: number } => {
+  const { center, angles } = validSolutionRotations(pieces);
+  if (!freePlacement || angles.length === 1) return { center, angle: 0 };
+  let bestAngle = 0;
+  let bestCount = -1;
+  for (const angle of angles) {
+    const count = pieces.filter(p => p.locked && isPieceAtRotatedHome(p, center, angle)).length;
+    if (count > bestCount) {
+      bestCount = count;
+      bestAngle = angle;
+    }
+  }
+  return { center, angle: bestAngle };
+};
+
+export interface HintResult {
+  pieces: Piece[];
+  placedId: number;
+  rotation: number;
+}
+
+const isSlotClearFor = (pieces: readonly Piece[], cand: Piece, target: Tile): boolean => {
+  const candVerts = getVertices(target);
+  return !pieces.some(
+    other => other.id !== cand.id && other.locked && tilesOverlap(candVerts, getVertices(pieceTile(other)))
+  );
+};
+
+const pickHintCandidate = (
+  pieces: readonly Piece[],
+  selectedId: number | null,
+  center: Point,
+  angle: number
+): Piece | null => {
+  const aligned = pieces.filter(p => p.locked && isPieceAtRotatedHome(p, center, angle));
+  const alignedIds = new Set(aligned.map(p => p.id));
+
+  // 1. Honor a currently selected loose on-board piece
+  if (selectedId !== null) {
+    const sel = pieces.find(p => p.id === selectedId);
+    if (sel && !sel.locked && !sel.inTray) return sel;
+  }
+
+  const unplaced = pieces.filter(p => !p.locked);
+  const clearUnplaced = unplaced.filter(p => isSlotClearFor(pieces, p, rotatedHome(p, center, angle)));
+
+  // 2. Prefer an unplaced piece with a clear slot bordering an aligned placed piece
+  if (aligned.length > 0) {
+    const adj = clearUnplaced.filter(p => aligned.some(a => neighbors(p, a))).sort(compareBorderSignature);
+    if (adj.length > 0) return adj[0];
+  }
+  // 3. Otherwise pick the best multi-border edge / unplaced piece with a clear slot
+  if (clearUnplaced.length > 0) {
+    return [...clearUnplaced].sort(compareBorderSignature)[0];
+  }
+  // 4. Fallback when every remaining target slot is occupied by a wrong piece:
+  //    prefer unplaced pieces first, then misplaced locked pieces.
+  if (unplaced.length > 0) return [...unplaced].sort(compareBorderSignature)[0];
+  const misplaced = pieces.filter(p => !alignedIds.has(p.id)).sort(compareBorderSignature);
+  return misplaced[0] ?? null;
+};
+
+// "Place a piece" hint (issue #96): places either the selected loose piece or
+// the most helpful unplaced edge/neighbor piece into its true home (respecting
+// the player's current 5-fold rotation in Free Placement). Any wrong placed
+// piece obstructing the target slot is returned cleanly to the tray.
+export const applyPlacePieceHint = (
+  pieces: readonly Piece[],
+  selectedId: number | null,
+  freePlacement: boolean
+): HintResult | null => {
+  if (pieces.length === 0 || isSolved(pieces)) return null;
+  const { center, angle } = bestAlignedRotation(pieces, freePlacement);
+  const chosen = pickHintCandidate(pieces, selectedId, center, angle);
+  if (!chosen) return null;
+
+  const target = rotatedHome(chosen, center, angle);
+  const targetVerts = getVertices(target);
+  const usedGroups = new Set(pieces.map(p => p.group));
+  let nextFreeGroup = Math.max(...pieces.map(p => p.group), 0) + 1;
+  const freshGroup = (preferred: number): number => {
+    if (!usedGroups.has(preferred)) {
+      usedGroups.add(preferred);
+      return preferred;
+    }
+    const g = nextFreeGroup++;
+    usedGroups.add(g);
+    return g;
+  };
+
+  const next = pieces.map(p => {
+    if (p.id === chosen.id) {
+      return {
+        ...p,
+        x: target.x,
+        y: target.y,
+        rotation: target.rotation,
+        locked: true,
+        inTray: false,
+        group: freshGroup(p.id)
+      };
+    }
+    if (p.locked && tilesOverlap(targetVerts, getVertices(pieceTile(p)))) {
+      return {
+        ...p,
+        locked: false,
+        inTray: true,
+        rotation: TRAY_SPAWN_ROTATION,
+        group: freshGroup(p.id)
+      };
+    }
+    return p;
+  });
+
+  return { pieces: next, placedId: chosen.id, rotation: angle };
+};
 
 // True once the puzzle has at least one edge piece and every edge piece is locked.
 export const isBorderComplete = (pieces: readonly Piece[]): boolean => {
@@ -844,9 +1032,9 @@ const findJoinedSeams = (prevById: ReadonlyMap<number, Piece>, next: readonly Pi
 };
 
 // Detects celebratory milestones between two states of the same puzzle.
-// Returns no events if the puzzle was reset or replaced, or a piece was
-// unplaced. In Free Placement mode, border completion is suppressed to avoid
-// spoiling whether border pieces are in their true homes.
+// Returns no events if the puzzle was reset/resized or if a piece was manually
+// unplaced without any piece locking. In Free Placement mode, border completion
+// is suppressed to avoid spoiling whether border pieces are in their true homes.
 export const detectCelebrations = (
   prev: readonly Piece[],
   next: readonly Piece[],
@@ -859,8 +1047,13 @@ export const detectCelebrations = (
   const newlyLockedIds: number[] = [];
   for (const p of next) {
     const before = prevById.get(p.id);
-    if (!before || (before.locked && !p.locked)) return NO_CELEBRATIONS;
-    if (!before.locked && p.locked) newlyLockedIds.push(p.id);
+    if (!before || Math.hypot(before.home.x - p.home.x, before.home.y - p.home.y) > 0.5) return NO_CELEBRATIONS;
+    const lockedNow = !before.locked && p.locked;
+    const relocatedLock =
+      before.locked &&
+      p.locked &&
+      (Math.hypot(p.x - before.x, p.y - before.y) > 1.5 || (((p.rotation - before.rotation) % 360) + 360) % 360 !== 0);
+    if (lockedNow || relocatedLock) newlyLockedIds.push(p.id);
   }
   const joinedSeams = findJoinedSeams(prevById, next);
   if (newlyLockedIds.length === 0 && joinedSeams.length === 0) return NO_CELEBRATIONS;
