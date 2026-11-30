@@ -55,7 +55,7 @@ test('saved settings are read back as they were saved', () => {
     {
       showPicture: true,
       showOutlines: true,
-      picture: 'sunset' as const,
+      picture: 'subdivided' as const,
       size: 'xl' as const,
       symmetric: true,
       freePlacement: true,
@@ -110,12 +110,12 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
   });
   assert.deepEqual(
     parseSettings(
-      '{"showPicture": "yes", "showOutlines": false, "picture": "sunset", "size": "large", "symmetric": false, "freePlacement": true, "effects": false, "sound": true, "vertexDots": false, "matchingArcs": true}'
+      '{"showPicture": "yes", "showOutlines": false, "picture": "matching", "size": "large", "symmetric": false, "freePlacement": true, "effects": false, "sound": true, "vertexDots": false, "matchingArcs": true}'
     ),
     {
       showPicture: false,
       showOutlines: false,
-      picture: 'sunset',
+      picture: 'matching',
       size: 'large',
       symmetric: false,
       freePlacement: true,
@@ -125,6 +125,13 @@ test('a missing or wrongly typed setting falls back to its default; unknown ones
       matchingArcs: true
     }
   );
+  for (const removed of ['sunset', 'topographic', 'starchart']) {
+    assert.equal(
+      parseSettings(JSON.stringify({ picture: removed })).picture,
+      'subdivided',
+      `removed picture '${removed}' falls back to default`
+    );
+  }
   assert.deepEqual(
     parseSettings(
       '{"showOutlines": 0, "picture": "bogus", "size": "huge", "symmetric": "yes", "freePlacement": "always", "effects": "none", "sound": "loud", "vertexDots": "off", "matchingArcs": 1, "volume": 11}'

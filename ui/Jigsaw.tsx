@@ -60,26 +60,8 @@ import { useBoardPointers, useTrayInteraction } from './useJigsawPointers';
 const isTouchDevice = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
-const useJigsawPicture = (style: PictureStyle, homes: Piece['home'][], seed: number, pixelScale: number) => {
-  const [custom, setCustom] = useState<Picture | null>(null);
-  const picture = useMemo<Picture>(
-    () => custom ?? getPicturePlugin(style).render({ homes, seed, pixelScale }),
-    [custom, style, homes, seed, pixelScale]
-  );
-
-  const clearCustom = useCallback(() => setCustom(null), []);
-  const chooseFile = useCallback((file: File) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      setCustom({ image: img, width: img.naturalWidth, height: img.naturalHeight });
-      URL.revokeObjectURL(url);
-    };
-    img.src = url;
-  }, []);
-
-  return { picture, isCustom: custom !== null, clearCustom, chooseFile };
-};
+const useJigsawPicture = (style: PictureStyle, homes: Piece['home'][], seed: number, pixelScale: number): Picture =>
+  useMemo(() => getPicturePlugin(style).render({ homes, seed, pixelScale }), [style, homes, seed, pixelScale]);
 
 interface PuzzleState {
   size: PuzzleSize;
@@ -483,7 +465,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   const { puzzle, selectedId } = session;
   const { pieces, layout, trayFilter } = puzzle;
 
-  const pic = useJigsawPicture(
+  const picture = useJigsawPicture(
     settings.picture,
     puzzle.baseHomes,
     puzzle.seed,
@@ -496,14 +478,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   const solved = isSolved(pieces);
   const allPlacedUnsolved = isAllPlacedUnsolved(pieces);
 
-  const { clearCustom } = pic;
-  const selectPicture = useCallback(
-    (style: PictureStyle) => {
-      clearCustom();
-      patchSettings({ picture: style });
-    },
-    [clearCustom, patchSettings]
-  );
+  const selectPicture = useCallback((style: PictureStyle) => patchSettings({ picture: style }), [patchSettings]);
   const openSettings = useCallback(() => setOverlay('settings'), []);
   const openHelp = useCallback(() => setOverlay('help'), []);
   const closeOverlay = useCallback(() => setOverlay('none'), []);
@@ -538,13 +513,10 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
   useWheelRotation(canvasRef, session.rotate, cam.zoomAt);
   usePreventSafariGesture(canvasRef);
 
-  const pictureRect = useMemo(
-    () => computePictureRect(pic.picture, puzzle.homeBounds),
-    [pic.picture, puzzle.homeBounds]
-  );
+  const pictureRect = useMemo(() => computePictureRect(picture, puzzle.homeBounds), [picture, puzzle.homeBounds]);
   const view = useMemo(
-    () => ({ pieces, picture: pic.picture, settings, selectedId, board: layout.board }),
-    [pieces, pic.picture, settings, selectedId, layout.board]
+    () => ({ pieces, picture, settings, selectedId, board: layout.board }),
+    [pieces, picture, settings, selectedId, layout.board]
   );
   const puzzleKey = `${puzzle.seed}:${puzzle.size}:${puzzle.symmetric}:${settings.freePlacement}`;
   const { borderToast } = useJigsawRenderAndEffects(
@@ -563,16 +535,14 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
 
   const selectedPiece = pieces.find(p => p.id === selectedId);
   const canRotate = !!selectedPiece && !selectedPiece.locked && !selectedPiece.inTray;
-  const pictureLabel = pic.isCustom ? 'custom' : settings.picture;
 
   return (
     <div className="w-full h-dvh overflow-hidden bg-slate-900 flex flex-col game-shell">
       <JigsawToolbar
         modeSwitch={modeSwitch}
         onNewPuzzle={session.restartPuzzle}
-        picture={pictureLabel}
+        picture={settings.picture}
         onPicture={selectPicture}
-        onChoosePicture={pic.chooseFile}
         placed={placed}
         total={total}
         solved={solved}
@@ -597,7 +567,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
           trayRef={trayRef}
           allInTray={puzzle.trayAll}
           edgesInTray={puzzle.trayEdges}
-          picture={pic.picture}
+          picture={picture}
           pictureRect={pictureRect}
           showOutlines={settings.showOutlines}
           filter={trayFilter}
@@ -616,7 +586,7 @@ export const Jigsaw = ({ modeSwitch, active, settings, onChangeSettings: patchSe
         onChangeSymmetric={session.changeSymmetric}
         onChangeFreePlacement={session.changeFreePlacement}
         getDebugInfo={() =>
-          buildJigsawDebugInfo(puzzle, pictureLabel, settings, cam.camera, trayFilter, viewport, isPortrait, dpr)
+          buildJigsawDebugInfo(puzzle, settings.picture, settings, cam.camera, trayFilter, viewport, isPortrait, dpr)
         }
         onClose={closeOverlay}
       />

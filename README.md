@@ -48,7 +48,7 @@ Every pull request runs the type checker, the linter, the unit tests and the pro
 
 - `rules.ts`: the game rules as plain functions (geometry, matching rules, snapping, rotation), tested in `rules.test.ts`
 - `jigsaw.ts`: the jigsaw's logic as plain functions (generating the tiling, choosing and scattering pieces, moving and locking them), tested in `jigsaw.test.ts`
-- `pictures/`: self-contained built-in Jigsaw picture plugins registered in `pictures/index.ts` (`penrose.ts`, `topographic.ts`, `sunset.ts`, plus shared `types.ts`), tested in `pictures/*.test.ts`
+- `pictures/`: built-in Penrose Jigsaw picture plugins registered in `pictures/index.ts` (`penrose.ts` plus shared `types.ts`), tested in `pictures/*.test.ts`
 - `perf/`: performance benchmark runner (`bench.ts`), historical backfill (`backfill.ts`), reporting/comparison helpers (`report.ts`, tested in `report.test.ts`), optional headless Chrome profiler (`browserBench.mjs`), and `gh-pages` trend dashboard (`dashboard.html`)
 - `debugInfo.ts`: plain-text diagnostics formatter for bug reports, tested in `debugInfo.test.ts`
 - `penrose-puzzle.tsx`: the React root, switching between the jigsaw and the sandbox
